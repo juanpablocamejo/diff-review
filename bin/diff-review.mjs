@@ -10,6 +10,7 @@
  *   diff-review --headless   → con agente: correrlo en la terminal en vez de por ACP con la web
  *   diff-review --explain    → solo explicar los cambios, sin buscar hallazgos
  *   diff-review --no-open
+ *   diff-review --tab        → abrir la UI en una pestaña en vez de ventana tipo app
  */
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -26,6 +27,7 @@ import { isAuthRequiredError, withAgentLoginRetry } from '../lib/agent-login.mjs
 import { buildAcpModelSelectOptions, sortModelSelectOptions } from '../lib/model-label.mjs';
 import { autocompleteEs } from '../lib/autocomplete-es.mjs';
 import { copyTextToClipboard } from '../lib/clipboard.mjs';
+import { openAppWindow } from '../lib/app-window.mjs';
 import { branchTips, getRemoteUrl, listBranches, tryResolveGitRoot } from '../lib/git.mjs';
 import { decodePayload } from '../lib/json-payload.mjs';
 import { isOutputFilename, makeOutputFilename } from '../lib/output-name.mjs';
@@ -153,6 +155,8 @@ Options:
       --agent      Lanzar un agente instalado (${AGENTS.map((a) => a.bins[0]).join(', ')}) con el prompt
       --headless   Con agente: correrlo en la terminal (sin ACP ni chat en la web)
       --no-open    No abrir el navegador
+      --tab        Abrir la UI en una pestaña del navegador (por defecto: ventana tipo app
+                   con Chrome, Edge, Brave o Chromium, si hay alguno instalado)
   -v, --version    Mostrar la versión
   -h, --help       Esta ayuda
 
@@ -165,6 +169,7 @@ function parseArgs(argv) {
 		port: DEFAULT_PORT,
 		host: DEFAULT_HOST,
 		open: true,
+		tab: false,
 		help: false,
 		version: false,
 		ui: false,
@@ -181,6 +186,7 @@ function parseArgs(argv) {
 		if (a === '-h' || a === '--help') opts.help = true;
 		else if (a === '-v' || a === '--version') opts.version = true;
 		else if (a === '--no-open') opts.open = false;
+		else if (a === '--tab') opts.tab = true;
 		else if (a === '--ui') opts.ui = true;
 		else if (a === '--agent') opts.agent = true;
 		else if (a === '--headless') opts.headless = true;
@@ -206,7 +212,15 @@ function parseArgs(argv) {
 	return opts;
 }
 
+/** `--tab`: abrir en el navegador por defecto en vez de ventana tipo app. */
+let preferTab = false;
+
 function openBrowser(url) {
+	if (!preferTab && openAppWindow(url, { onFail: () => openInDefaultBrowser(url) })) return;
+	openInDefaultBrowser(url);
+}
+
+function openInDefaultBrowser(url) {
 	try {
 		if (process.platform === 'win32') {
 			spawn('cmd', ['/c', 'start', '', url], { stdio: 'ignore', detached: true }).unref();
@@ -1124,6 +1138,7 @@ async function main() {
 	}
 
 	const opts = parseArgs(rawArgv);
+	preferTab = opts.tab;
 	if (opts.version) {
 		console.log(VERSION || 'desconocida');
 		process.exit(0);

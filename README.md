@@ -115,7 +115,10 @@ Para abrir la UI primero (sin esperar el JSON):
 diff-review --ui
 ```
 
-Opciones: `--port` (si está ocupado, usa el siguiente libre), `--host`, `--base`, `--branch`, `--agent`, `--headless`, `--explain`, `--yes`, `--no-open`.
+Opciones: `--port` (si está ocupado, usa el siguiente libre), `--host`, `--base`, `--branch`, `--agent`, `--headless`, `--explain`, `--yes`, `--no-open`, `--tab`.
+
+La UI se abre en una ventana tipo app (sin pestañas ni barra de direcciones) si tenés Chrome, Edge, Brave o
+Chromium instalado; si no, en el navegador por defecto. Con `--tab` se abre siempre en una pestaña común.
 
 Si lo lanzás desde un repositorio git, la UI precarga esa ruta y el branch actual.
 
