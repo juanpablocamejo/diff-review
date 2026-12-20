@@ -8,6 +8,7 @@
  *   diff-review --branch x --base y   → saltea selects de Clack
  *   diff-review --agent      → elegir agente + modelo y lanzarlo con el prompt (sin portapapeles)
  *   diff-review --headless   → con agente: correrlo en la terminal en vez de por ACP con la web
+ *   diff-review --explain    → solo explicar los cambios, sin buscar hallazgos
  *   diff-review --no-open
  */
 
@@ -32,6 +33,7 @@ import { buildPrompt, buildUpdatePrompt, outputRelPath } from '../lib/prompt.mjs
 import { prepareReviewPromptOpts } from '../lib/review-prep.mjs';
 import { ensureReviewDir, locateReviewFile, writeDiffCache } from '../lib/review-dir.mjs';
 import { existingReviewOutput, waitForReviewOutput } from '../lib/wait-output.mjs';
+import { describeReview, findingsLossLabel, reviewScopeOf } from '../lib/review-scope.mjs';
 import { stampReviewProvenance } from '../lib/review-meta.mjs';
 import { runValidateCli } from '../lib/check-report.mjs';
 
@@ -145,7 +147,9 @@ Options:
       --base <b>   Base del merge-base (salta el select de base)
       --branch <b> Branch a revisar (salta el select de branch)
       --update <f> Actualizar un reporte existente: prepara el diff actual (commits + sin commitear) y copia un prompt que edita ese JSON
-      --yes        Con --update, seguir aunque el diff no haya cambiado
+      --explain    Solo explicar los cambios (qué y por qué), sin buscar hallazgos
+      --yes        No preguntar: con --update sigue aunque el diff no haya cambiado;
+                   si ya hay un reporte para estos commits, lo pisa
       --agent      Lanzar un agente instalado (${AGENTS.map((a) => a.bins[0]).join(', ')}) con el prompt
       --headless   Con agente: correrlo en la terminal (sin ACP ni chat en la web)
       --no-open    No abrir el navegador
@@ -166,6 +170,7 @@ function parseArgs(argv) {
 		ui: false,
 		agent: false,
 		headless: false,
+		explain: false,
 		base: '',
 		branch: '',
 		update: '',
@@ -179,6 +184,7 @@ function parseArgs(argv) {
 		else if (a === '--ui') opts.ui = true;
 		else if (a === '--agent') opts.agent = true;
 		else if (a === '--headless') opts.headless = true;
+		else if (a === '--explain') opts.explain = true;
 		else if (a === '--host') opts.host = argv[++i] || opts.host;
 		else if (a === '--base') opts.base = argv[++i] || opts.base;
 		else if (a === '--branch') opts.branch = argv[++i] || opts.branch;
@@ -608,33 +614,60 @@ async function pickDelivery(detected) {
 }
 
 /**
- * Ya hay un review válido para estos commits: pregunta si abrirlo o generarlo de nuevo.
- * @param {{ path: string }} existing
+ * Qué generar: la review completa o solo la explicación de los cambios.
+ * @returns {Promise<'review' | 'explain'>}
+ */
+async function pickScope() {
+	const scope = ensureValue(
+		await p.select({
+			message: '¿Qué querés generar?',
+			options: [
+				{ value: 'review', label: 'Review completa', hint: 'explicación + hallazgos' },
+				{ value: 'explain', label: 'Solo explicación', hint: 'qué cambió y por qué, sin buscar problemas' }
+			],
+			initialValue: 'review'
+		}),
+		'alcance'
+	);
+	return scope === 'explain' ? 'explain' : 'review';
+}
+
+/** "una review con 4 hallazgos (2 ya triagados)" / "una explicación". */
+function describeExisting(existing) {
+	const info = describeReview(existing.payload);
+	if (info.scope === 'explain') return 'una explicación (sin hallazgos)';
+	const loss = findingsLossLabel(info);
+	return loss ? `una review con ${loss}` : 'una review sin hallazgos';
+}
+
+/**
+ * Ya hay un reporte válido para estos commits: pregunta si abrirlo o pisarlo.
+ * @param {{ path: string, payload: unknown }} existing
  * @returns {Promise<{ path: string } | null>} el existente, o `null` para generar de nuevo
  */
 async function reuseExistingReview(existing, outputFilename) {
 	const choice = ensureValue(
 		await p.select({
-			message: `Ya hay un review válido para estos commits (${outputFilename})`,
+			message: `Ya hay ${describeExisting(existing)} para estos commits (${outputFilename})`,
 			options: [
 				{ value: 'open', label: 'Abrir el existente' },
-				{ value: 'regenerate', label: 'Generar de nuevo', hint: 'el agente lo reemplaza' }
+				{ value: 'regenerate', label: 'Generar de nuevo', hint: 'pisa el JSON y se pierde lo anterior' }
 			],
 			initialValue: 'open'
 		}),
 		'review'
 	);
 	if (choice !== 'open') return null;
-	p.outro('Abro el review existente.');
+	p.outro('Abro el reporte existente.');
 	return existing;
 }
 
 /**
  * Lanza el agente y espera el JSON. Devuelve el reporte válido; si el agente termina sin dejarlo, sale con error.
  * @param {import('../lib/agents.mjs').DetectedAgent} agent
- * @param {{ repo: string, prompt: string, model: string, outputFilename: string, useClack: boolean, diffFingerprint?: string }} run
+ * @param {{ repo: string, prompt: string, model: string, outputFilename: string, useClack: boolean, diffFingerprint?: string, scope?: string }} run
  */
-async function runAgentAndWait(agent, { repo, prompt, model, outputFilename, useClack, diffFingerprint }) {
+async function runAgentAndWait(agent, { repo, prompt, model, outputFilename, useClack, diffFingerprint, scope }) {
 	const what = `${agent.def.label} (${model || 'modelo por defecto'})`;
 	const msg = `Lanzando ${what}. Espera ${outputRelPath(outputFilename)}; Ctrl+C cancela.`;
 	if (useClack) p.outro(msg);
@@ -673,6 +706,7 @@ async function runAgentAndWait(agent, { repo, prompt, model, outputFilename, use
 		agent: agent.def.label,
 		model: resolvedRunModel(agent.def, model),
 		generatedAt: new Date().toISOString(),
+		...(scope ? { scope } : {}),
 		...(diffFingerprint ? { diffFingerprint } : {})
 	});
 	return /** @type {{ path: string }} */ (result);
@@ -752,10 +786,10 @@ async function ensureAgentAuthBeforeUi(agent, repo, useClack) {
  * El agente corre dentro del server de la UI (ACP): la web muestra el proceso y abre el reporte; la terminal ve un
  * resumen. La sesión queda viva para preguntas y cambios desde el reporte.
  * @param {import('../lib/agents.mjs').DetectedAgent} agent
- * @param {{ repo: string, branch: string, base: string, model: string, outputFilename: string, useClack: boolean }} run
+ * @param {{ repo: string, branch: string, base: string, model: string, outputFilename: string, useClack: boolean, update?: boolean, scope?: string }} run
  * @param {{ host: string, port: number, open: boolean }} opts
  */
-async function runAgentInUi(agent, { repo, branch, base, model, outputFilename, useClack, update = false }, opts) {
+async function runAgentInUi(agent, { repo, branch, base, model, outputFilename, useClack, update = false, scope }, opts) {
 	await ensureAgentAuthBeforeUi(agent, repo, useClack);
 	const id = randomUUID();
 	const msg = `Lanzando ${agent.def.label} (${model || 'modelo por defecto'}). El progreso se ve en la web; Ctrl+C corta.`;
@@ -775,7 +809,8 @@ async function runAgentInUi(agent, { repo, branch, base, model, outputFilename, 
 			outputFilename,
 			agentId: agent.def.id,
 			...(model ? { model } : {}),
-			...(update ? { update: true } : {})
+			...(update ? { update: true } : {}),
+			...(scope ? { scope } : {})
 		}
 	});
 }
@@ -848,6 +883,12 @@ async function runUpdateMode(opts) {
 		process.exit(1);
 	}
 
+	// El alcance es el del reporte: actualizar una explicación no la convierte en review.
+	const scope = reviewScopeOf(payload);
+	if (opts.explain && scope !== 'explain') {
+		console.warn('--explain no aplica con --update: ese reporte es una review y se actualiza como tal.');
+	}
+
 	/** @type {ReturnType<typeof prepareReviewPromptOpts>} */
 	let promptOpts;
 	try {
@@ -878,7 +919,7 @@ async function runUpdateMode(opts) {
 			base,
 			remoteUrl: String(meta.remoteUrl || '').trim() || getRemoteUrl(repo) || undefined
 		},
-		{ ...promptOpts, outputFilename: name, acp: Boolean(opts.agent && !opts.headless) }
+		{ ...promptOpts, scope, outputFilename: name, acp: Boolean(opts.agent && !opts.headless) }
 	);
 
 	if (opts.agent) {
@@ -900,7 +941,8 @@ async function runUpdateMode(opts) {
 						model,
 						outputFilename: name,
 						useClack: isInteractive(),
-						update: true
+						update: true,
+						scope
 					},
 					opts
 				);
@@ -912,7 +954,8 @@ async function runUpdateMode(opts) {
 				model,
 				outputFilename: name,
 				useClack: isInteractive(),
-				diffFingerprint: promptOpts.diffFingerprint
+				diffFingerprint: promptOpts.diffFingerprint,
+				scope
 			});
 			console.log('JSON actualizado.');
 			return;
@@ -943,7 +986,7 @@ function explainWaitingForAgent(outputFilename, { copied, useClack }) {
 }
 
 /**
- * @typedef {{ id: string, repo: string, branch: string, base: string, outputFilename: string, agentId: string, model?: string, update?: boolean }} AgentRun
+ * @typedef {{ id: string, repo: string, branch: string, base: string, outputFilename: string, agentId: string, model?: string, update?: boolean, scope?: string }} AgentRun
  * @param {{ host: string, port: number, open: boolean, launchCwd: string, importFile?: string, openPath?: string, agentRun?: AgentRun }} cfg
  */
 async function startServer(cfg) {
@@ -1024,7 +1067,9 @@ async function runUiMode(opts, launch, launchCwd) {
 	const branch = String(opts.branch || '').trim() || (listed ? defaultBranch(listed) : '');
 	const base =
 		String(opts.base || '').trim() || (listed ? defaultBase(listed, branch) : 'develop');
+	const scope = opts.explain ? 'explain' : 'review';
 	let outputFilename = makeOutputFilename({});
+	let copyPrompt = true;
 
 	if (launch) {
 		console.log(`Repo:   ${launch.repo}`);
@@ -1043,9 +1088,16 @@ async function runUiMode(opts, launch, launchCwd) {
 				base,
 				remoteUrl: launch.remoteUrl
 			},
-			prep.promptOpts
+			{ ...prep.promptOpts, scope }
 		);
-		if (copyTextToClipboard(prompt)) {
+		// Pegar ese prompt pisaría el reporte que ya está: la web lo abre y, si lo regenerás desde ahí, confirma.
+		const existing = existingReviewOutput(launch.repo, outputFilename);
+		copyPrompt = !existing || opts.yes;
+		if (existing && !copyPrompt) {
+			console.log(
+				`Ya hay ${describeExisting(existing)} para estos commits (${outputFilename}): la abro y no copio el prompt. Pasá --yes para generarlo de nuevo.`
+			);
+		} else if (copyTextToClipboard(prompt)) {
 			console.log('Prompt copiado al portapapeles.');
 		} else {
 			console.log('No pude copiar al portapapeles; pegá el prompt a mano desde la UI o reintentá.');
@@ -1060,7 +1112,7 @@ async function runUiMode(opts, launch, launchCwd) {
 		open: opts.open,
 		launchCwd,
 		openPath: launch
-			? `/?watch=1&notify=prompt&out=${encodeURIComponent(outputFilename)}`
+			? `/?watch=1${copyPrompt ? '&notify=prompt' : ''}${opts.explain ? '&scope=explain' : ''}&out=${encodeURIComponent(outputFilename)}`
 			: '/'
 	});
 }
@@ -1143,17 +1195,6 @@ async function main() {
 		break;
 	}
 
-	const prompt = buildPrompt(
-		{
-			source: 'local',
-			repo: launch.repo,
-			branch,
-			base,
-			remoteUrl: launch.remoteUrl
-		},
-		promptOpts
-	);
-
 	// Sin --agent también se detectan (con terminal interactiva) para ofrecer lanzar uno en vez del portapapeles.
 	const detected = opts.agent || isInteractive() ? detectAgents() : [];
 	if (opts.agent && !detected.length) {
@@ -1163,13 +1204,35 @@ async function main() {
 		else console.warn(warn);
 	}
 
-	// Hay selects (agente/modelo, o abrir vs. regenerar un review existente) solo con terminal interactiva.
-	const existing = isInteractive() ? existingReviewOutput(launch.repo, outputFilename) : null;
-	const useClack = prompted || (isInteractive() && (detected.length > 0 || existing != null));
+	const existing = existingReviewOutput(launch.repo, outputFilename);
+	// Sin TTY no se puede preguntar: lanzar un agente encima de un reporte exige --yes. Sin agente se abre el existente.
+	if (existing && !isInteractive() && !opts.yes && opts.agent && detected.length > 0) {
+		console.error(
+			`Ya hay ${describeExisting(existing)} para estos commits (${outputFilename}).\nPasá --yes para pisarlo, o corré sin --agent para abrirlo.`
+		);
+		process.exit(1);
+	}
+
+	// Con terminal interactiva siempre hay algún select (abrir vs. regenerar, alcance, agente, modelo).
+	const useClack = prompted || isInteractive();
 	// Con flags de branch/base no hubo intro, pero estos selects abren sesión de Clack igual.
 	if (useClack && !prompted) p.intro(TITLE);
 
-	let result = existing ? await reuseExistingReview(existing, outputFilename) : null;
+	let result =
+		existing && isInteractive() && !opts.yes ? await reuseExistingReview(existing, outputFilename) : null;
+	/** @type {'review' | 'explain'} */
+	let scope = opts.explain ? 'explain' : 'review';
+	if (!result && !opts.explain && isInteractive()) scope = await pickScope();
+	const prompt = buildPrompt(
+		{
+			source: 'local',
+			repo: launch.repo,
+			branch,
+			base,
+			remoteUrl: launch.remoteUrl
+		},
+		{ ...promptOpts, scope }
+	);
 	/** @type {import('../lib/agents.mjs').DetectedAgent | null} */
 	let chosen = null;
 	if (!result && detected.length > 0 && !opts.agent && isInteractive()) {
@@ -1184,7 +1247,7 @@ async function main() {
 		if (supportsAcp(agent) && !opts.headless) {
 			await runAgentInUi(
 				agent,
-				{ repo: launch.repo, branch, base, model, outputFilename, useClack },
+				{ repo: launch.repo, branch, base, model, outputFilename, useClack, scope },
 				opts
 			);
 			return;
@@ -1195,11 +1258,14 @@ async function main() {
 			model,
 			outputFilename,
 			useClack,
-			diffFingerprint: promptOpts.diffFingerprint
+			diffFingerprint: promptOpts.diffFingerprint,
+			scope
 		});
 	} else if (!result) {
 		// Si eligió generar de nuevo, el JSON existente no cuenta hasta que el agente lo reescriba.
-		const since = existing ? Date.now() : undefined;
+		const startedAt = Date.now();
+		const regenerating = existing != null && (isInteractive() || opts.yes);
+		const since = regenerating ? startedAt : undefined;
 		const copied = copyPromptOrWarn(prompt);
 		explainWaitingForAgent(outputFilename, { copied, useClack });
 
@@ -1211,8 +1277,11 @@ async function main() {
 			}
 		});
 		// Por el portapapeles no sabemos qué agente fue, pero sí cuándo escribió el JSON.
+		const written = statSync(result.path).mtime;
 		stampReviewProvenance(result.path, {
-			generatedAt: statSync(result.path).mtime.toISOString(),
+			generatedAt: written.toISOString(),
+			// Si abrimos uno que ya estaba, su alcance es el suyo, no el de esta corrida.
+			...(existing && !regenerating ? {} : { scope }),
 			diffFingerprint: promptOpts.diffFingerprint
 		});
 	}

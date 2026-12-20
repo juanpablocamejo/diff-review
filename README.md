@@ -27,14 +27,27 @@ npx @jpkme/diff-review
 Desde un **repo git**, el default es terminal-first:
 
 1. Elegís **branch** y **base** con prompts en la terminal (`@clack/prompts`; tipeá para filtrar).
-2. Si hay agentes instalados, el default es lanzar uno (ACP en la web cuando aplica); también podés copiar el prompt al portapapeles.
-3. El agente escribe `diff-rev_{branchTip}_{baseTip}.json`; la CLI valida y abre el viewer.
+2. Elegís qué generar: **review completa** (explicación + hallazgos) o **solo explicación** (qué cambió y por qué).
+3. Si hay agentes instalados, el default es lanzar uno (ACP en la web cuando aplica); también podés copiar el prompt al portapapeles.
+4. El agente escribe `diff-rev_{branchTip}_{baseTip}.json`; la CLI valida y abre el viewer.
 
 Si pasás `--branch` y `--base` juntos, saltea los selects. Si quedan iguales (diff vacío), abre la UI.
 
-Si ya hay un JSON válido para esos mismos commits, pregunta si abrir el existente o generarlo de nuevo; en ese
-caso el archivo viejo no cuenta hasta que el agente lo reescriba. Sin terminal interactiva no pregunta: con
-`--agent` lo genera de nuevo y sin `--agent` abre el existente.
+Si ya hay un JSON válido para esos mismos cambios, avisa qué contiene y pregunta si abrirlo o pisarlo; en ese
+caso el archivo viejo no cuenta hasta que el agente lo reescriba. Sin terminal interactiva no puede preguntar: con
+`--agent` corta con error salvo que pases `--yes`, y sin `--agent` abre el existente. La web pide la misma
+confirmación antes de lanzar o copiar el prompt.
+
+### Solo explicación (`--explain`)
+
+```bash
+diff-review --explain
+```
+
+El agente explica los cambios (intención, temas y bloques) sin buscar hallazgos. Saltea la pregunta del alcance y se
+combina con `--agent`, `--headless` y `--ui`; en la web se elige en "2. Generar". El reporte queda marcado con
+`meta.scope: "explain"`, no muestra la pestaña Hallazgos ni el triage, y **Actualizar** y **Regenerar** mantienen ese
+alcance. La cobertura es la misma: cada archivo del diff va explicado u omitido con un motivo.
 
 ### Lanzar el agente (`--agent`)
 
@@ -93,7 +106,7 @@ va por el adaptador `@agentclientprotocol/claude-agent-acp` (se baja con `npx` l
   (no puede escribir nada) o pedirle cambios al JSON (el reporte se actualiza y el triage de los hallazgos que
   siguen se conserva). Si el server se reinició, la sesión se retoma con `session/load`.
 
-También se puede lanzar desde la UI, en "2. Generar review" → **Lanzar agente**. Con `--headless` corre en la
+También se puede lanzar desde la UI, en "2. Generar" → **Lanzar agente**. Con `--headless` corre en la
 terminal como el resto de los agentes.
 
 Para abrir la UI primero (sin esperar el JSON):
@@ -102,7 +115,7 @@ Para abrir la UI primero (sin esperar el JSON):
 diff-review --ui
 ```
 
-Opciones: `--port` (si está ocupado, usa el siguiente libre), `--host`, `--base`, `--branch`, `--agent`, `--headless`, `--no-open`.
+Opciones: `--port` (si está ocupado, usa el siguiente libre), `--host`, `--base`, `--branch`, `--agent`, `--headless`, `--explain`, `--yes`, `--no-open`.
 
 Si lo lanzás desde un repositorio git, la UI precarga esa ruta y el branch actual.
 
