@@ -1,7 +1,7 @@
 import type { SeqEvent } from './agent-events';
 import { hunkCovers, parseUnifiedDiff } from './diff';
 import { severityLabel } from './labels';
-import type { FindingSeverity, ReportMeta, ReviewDocument } from './types';
+import type { FindingSeverity, ReportMeta, ReviewDocument, ReviewScope } from './types';
 import {
 	buildPrompt as buildPromptCore,
 	buildUpdatePrompt as buildUpdatePromptCore,
@@ -21,6 +21,7 @@ export function buildPrompt(
 	meta: ReportMeta,
 	opts?: {
 		outputFilename?: string;
+		scope?: ReviewScope;
 		acp?: boolean;
 		diffRelPath?: string | null;
 		mergeBase?: string;
@@ -43,6 +44,7 @@ export function buildUpdatePrompt(
 	meta: ReportMeta,
 	opts: {
 		outputFilename: string;
+		scope?: ReviewScope;
 		diffRelPath?: string | null;
 		diffFingerprint?: string;
 		includesWorktree?: boolean;

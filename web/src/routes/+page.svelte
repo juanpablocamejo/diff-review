@@ -54,9 +54,10 @@
 		saveReport,
 		viewerIdAssociatedWith
 	} from '$lib/report/storage';
-	import type { ReportMeta, RepoSource, ReviewDocument, SavedReportSummary } from '$lib/report/types';
+	import type { ReportMeta, RepoSource, ReviewDocument, ReviewScope, SavedReportSummary } from '$lib/report/types';
 	import { validateDocument } from '$lib/report/validate';
 	import { plural } from '$lib/report/labels';
+	import { findingsLossLabel } from '$review/lib/review-scope.mjs';
 	import BrandMark from '$lib/BrandMark.svelte';
 	import ThemeToggle from '$lib/ThemeToggle.svelte';
 
@@ -71,7 +72,8 @@
 			agentId: url.searchParams.get('agent')?.trim() || '',
 			import: url.searchParams.get('import') === '1',
 			watch: url.searchParams.get('watch') === '1',
-			out: url.searchParams.get('out')?.trim() || ''
+			out: url.searchParams.get('out')?.trim() || '',
+			explain: url.searchParams.get('scope') === 'explain'
 		};
 	}
 
@@ -88,6 +90,8 @@
 	let outputFilename = $state(
 		bootCli.out && isOutputFilename(bootCli.out) ? bootCli.out : makeOutputFilename({})
 	);
+	/** Qué generar: review completa, o solo la explicación de los cambios. */
+	let scope = $state<ReviewScope>(bootCli.explain ? 'explain' : 'review');
 	let promptText = $state('');
 	let promptEdited = $state(false);
 	let copied = $state(false);
@@ -131,8 +135,8 @@
 
 	let fileInput = $state<HTMLInputElement | null>(null);
 	let detectedOutput = $state<DetectedOutput | null>(null);
-	/** Confirmación antes de relanzar la misma review (mismo archivo/agente/modelo). */
-	let relaunchConfirm = $state(false);
+	/** Confirmación antes de pisar un JSON que ya existe, y qué seguir haciendo si acepta. */
+	let overwriteConfirm = $state<{ hit: DetectedOutput; action: 'launch' | 'copy' } | null>(null);
 	let autoImporting = $state(false);
 	/** Evita re-importar el mismo archivo (path+mtime). */
 	let consumedDetectionKey = $state('');
@@ -249,7 +253,7 @@
 		if (outParam && isOutputFilename(outParam)) {
 			outputFilename = outParam;
 		}
-		promptText = buildPrompt(meta, { outputFilename });
+		promptText = buildPrompt(meta, { outputFilename, scope });
 		// Los flags ya quedaron en estado. Sacarlos de la URL evita que un back/refresh vuelva a importar.
 		if (wantImport || wantWatch || wantNotify || outParam || agentParam) clearLaunchQuery();
 		void loadAgentOptions();
@@ -356,56 +360,17 @@
 		}
 	}
 
-	function normalizeToken(s: string) {
-		return String(s || '')
-			.toLowerCase()
-			.trim()
-			.replace(/\s+/g, ' ');
-	}
-
-	function agentsMatch(hit: DetectedOutput, agent: AcpAgentOption) {
-		if (hit.agentId && hit.agentId === agent.id) return true;
-		const hitLabel = normalizeToken(hit.agent || '');
-		const agentLabel = normalizeToken(agent.label);
-		if (!hitLabel || !agentLabel) return false;
-		const stripCli = (label: string) => label.replace(/\s+cli$/, '');
-		const a = stripCli(hitLabel);
-		const b = stripCli(agentLabel);
-		if (a === b) return true;
-		return a.includes(b) || b.includes(a);
-	}
-
-	/**
-	 * Modelo vacío (`AGENT_DEFAULT_MODEL` / `''`) cuenta como match aunque el reporte
-	 * tenga modelo (relanzar el default del mismo agente igual avisa).
-	 */
-	function modelsMatch(chosenModel: string, detectedModel?: string) {
-		const chosen = normalizeToken(chosenModel);
-		const detected = normalizeToken(detectedModel || '');
-		if (!chosen) return true;
-		if (!detected) return false;
-		if (chosen === detected) return true;
-		return chosen.includes(detected) || detected.includes(chosen);
-	}
-
-	function isDuplicateDetectedReview(hit: DetectedOutput, agent: AcpAgentOption, model: string) {
-		return hit.filename === outputFilename && agentsMatch(hit, agent) && modelsMatch(model, hit.model);
-	}
-
-	async function launchAgent(opts?: { force?: boolean }) {
+	async function launchAgent() {
 		if (!chosenAgent || !canLaunchAgent || launchingAgent) return;
-		if (
-			!opts?.force &&
-			detectedOutput &&
-			isDuplicateDetectedReview(detectedOutput, chosenAgent, modelChoice)
-		) {
-			relaunchConfirm = true;
+		// Si ya sabemos que el archivo está, avisar sin esperar al diff; si no, lo chequea el server.
+		if (detectedOutput?.filename === outputFilename) {
+			overwriteConfirm = { hit: detectedOutput, action: 'launch' };
 			return;
 		}
 		await launchAgentNow();
 	}
 
-	async function launchAgentNow() {
+	async function launchAgentNow(opts?: { overwrite?: string }) {
 		if (!chosenAgent || !canLaunchAgent || launchingAgent) return;
 		const model = modelChoice;
 		launchingAgent = true;
@@ -416,10 +381,18 @@
 				branch: meta.branch.trim(),
 				base: meta.base.trim() || 'develop',
 				agentId: chosenAgent.id,
-				model
+				model,
+				scope,
+				overwrite: opts?.overwrite
 			});
-			outputFilename = started.outputFilename;
-			await followAgentSession(started.id, started);
+			if (started.conflict) {
+				outputFilename = started.conflict.filename;
+				overwriteConfirm = { hit: started.conflict, action: 'launch' };
+				return;
+			}
+			const { session } = started;
+			outputFilename = session.outputFilename;
+			await followAgentSession(session.id, session);
 		} catch (err) {
 			agentError = errMessage(err);
 		} finally {
@@ -427,13 +400,22 @@
 		}
 	}
 
-	function cancelRelaunchConfirm() {
-		relaunchConfirm = false;
+	function cancelOverwrite() {
+		overwriteConfirm = null;
 	}
 
-	function confirmRelaunch() {
-		relaunchConfirm = false;
-		void launchAgent({ force: true });
+	function confirmOverwrite() {
+		if (!overwriteConfirm) return;
+		const { action, hit } = overwriteConfirm;
+		overwriteConfirm = null;
+		if (action === 'copy') void copyPrompt({ overwrite: hit.filename });
+		else void launchAgentNow({ overwrite: hit.filename });
+	}
+
+	function openInsteadOfOverwrite() {
+		const hit = overwriteConfirm?.hit;
+		overwriteConfirm = null;
+		if (hit) void openDetectedOutput(hit);
 	}
 
 	function resetAgentSession() {
@@ -525,7 +507,7 @@
 		if (opts.wantWatch) void pollDetectedOutput({ auto: true });
 	}
 
-	function promptFromPrepared(prepared: {
+	type PreparedContext = {
 		outputFilename: string;
 		diffRelPath: string | null;
 		diffFingerprint: string;
@@ -536,9 +518,24 @@
 		files: Array<{ path: string; changeType?: string }>;
 		ignored: string[];
 		ignoreGlobs: string[];
-	}) {
+	};
+	/** Último diff preparado: cambiar el alcance rearma el prompt sin volver a correr git. */
+	let lastPrepared: PreparedContext | null = null;
+
+	function setScope(next: ReviewScope) {
+		if (scope === next) return;
+		scope = next;
+		promptText =
+			lastPrepared?.outputFilename === outputFilename
+				? promptFromPrepared(lastPrepared)
+				: buildPrompt(meta, { outputFilename, scope });
+		promptEdited = false;
+	}
+
+	function promptFromPrepared(prepared: PreparedContext) {
 		return buildPrompt(meta, {
 			outputFilename: prepared.outputFilename,
+			scope,
 			diffRelPath: prepared.diffRelPath,
 			diffFingerprint: prepared.diffFingerprint,
 			includesWorktree: prepared.includesWorktree,
@@ -592,7 +589,7 @@
 	async function refreshOutputFilename() {
 		if (meta.source !== 'local' || !looksLikePath(meta.repo) || !meta.branch.trim()) {
 			outputFilename = makeOutputFilename({});
-			if (!promptEdited) promptText = buildPrompt(meta, { outputFilename });
+			if (!promptEdited) promptText = buildPrompt(meta, { outputFilename, scope });
 			return;
 		}
 		const seq = ++nameRefreshSeq;
@@ -604,11 +601,12 @@
 			});
 			if (seq !== nameRefreshSeq) return;
 			outputFilename = prepared.outputFilename;
+			lastPrepared = prepared;
 			if (!promptEdited) promptText = promptFromPrepared(prepared);
 		} catch {
 			if (seq !== nameRefreshSeq) return;
 			outputFilename = makeOutputFilename({});
-			if (!promptEdited) promptText = buildPrompt(meta, { outputFilename });
+			if (!promptEdited) promptText = buildPrompt(meta, { outputFilename, scope });
 		}
 	}
 
@@ -617,12 +615,14 @@
 		const prev = meta;
 		const next = { ...meta, ...rest };
 		delete next.viewerId;
+		// El alcance es de cada reporte; el del formulario es `scope`.
+		delete next.scope;
 		meta = next;
 		if (meta.source === 'local' && looksLikePath(meta.repo)) {
 			lastLocalRepo = meta.repo.trim();
 		}
 		saveLastMeta(meta, lastLocalRepo);
-		if (!promptEdited) promptText = buildPrompt(meta, { outputFilename });
+		if (!promptEdited) promptText = buildPrompt(meta, { outputFilename, scope });
 		const tipsChanged =
 			prev.repo !== meta.repo ||
 			prev.branch !== meta.branch ||
@@ -647,7 +647,6 @@
 		// Pendiente hasta que el scan termina: el panel muestra skeleton, no el vacío.
 		reportsReady = false;
 		try {
-			await new Promise((r) => setTimeout(r, 8000));
 			const next = await loadRepoCatalog(repo);
 			if (seq !== catalogSeq) return;
 			reports = next;
@@ -698,7 +697,7 @@
 		else done();
 	}
 
-	async function copyPrompt() {
+	async function copyPrompt(opts?: { overwrite?: string }) {
 		promptError = '';
 		if (meta.source !== 'local' || !looksLikePath(meta.repo)) {
 			promptError =
@@ -721,6 +720,12 @@
 				return;
 			}
 			outputFilename = prepared.outputFilename;
+			lastPrepared = prepared;
+			// El agente que reciba este prompt va a pisar ese archivo.
+			if (prepared.existing && prepared.existing.filename !== opts?.overwrite) {
+				overwriteConfirm = { hit: prepared.existing, action: 'copy' };
+				return;
+			}
 			const prompt = promptFromPrepared(prepared);
 			promptText = prompt;
 			promptEdited = false;
@@ -1120,6 +1125,7 @@
 			...(ctx.agent ? { agent: ctx.agent } : {}),
 			...(ctx.model ? { model: ctx.model } : {}),
 			...(ctx.viewerId ? { viewerId: ctx.viewerId } : {}),
+			...(ctx.scope ? { scope: ctx.scope } : {}),
 			...(ctx.agentSession ? { agentSession: ctx.agentSession } : {}),
 			...(filename ? { outputFilename: filename } : {})
 		};
@@ -1259,8 +1265,8 @@
 	}}
 	onkeydown={(e) => {
 		if (e.key !== 'Escape') return;
-		if (relaunchConfirm) {
-			cancelRelaunchConfirm();
+		if (overwriteConfirm) {
+			cancelOverwrite();
 			return;
 		}
 		closeReportMenu();
@@ -1275,33 +1281,41 @@
 		<div class="toast" role="status">Prompt copiado al portapapeles.</div>
 	{/if}
 
-	{#if relaunchConfirm && detectedOutput}
-		{@const relaunchMeta = detectedMetaLine(detectedOutput)}
+	{#if overwriteConfirm}
+		{@const hit = overwriteConfirm.hit}
+		{@const hitMeta = detectedMetaLine(hit)}
+		{@const loss = findingsLossLabel(hit)}
 		<div
 			class="diff-backdrop"
 			role="presentation"
-			onclick={cancelRelaunchConfirm}
-			onkeydown={(e) => {
-				if (e.key === 'Escape') cancelRelaunchConfirm();
-			}}
+			onclick={cancelOverwrite}
 		></div>
 		<div
 			class="confirm-dialog"
 			role="alertdialog"
 			aria-modal="true"
 			tabindex="-1"
-			aria-labelledby="relaunch-title"
-			aria-describedby="relaunch-desc"
+			aria-labelledby="overwrite-title"
+			aria-describedby="overwrite-desc"
 		>
-			<h2 id="relaunch-title">¿Relanzar la misma review?</h2>
-			<p id="relaunch-desc">
-				Ya hay un reporte para estos commits con ese agente y modelo
-				(<code>{detectedOutput.filename}</code>{#if relaunchMeta} · {relaunchMeta}{/if}). Relanzar va a
-				volver a ejecutarlo y puede sobrescribir el resultado.
+			<h2 id="overwrite-title">
+				¿Pisar la {hit.scope === 'explain' ? 'explicación' : 'review'} que ya existe?
+			</h2>
+			<p id="overwrite-desc">
+				Ya hay un reporte para estos cambios (<code>{hit.filename}</code>{hitMeta ? ` · ${hitMeta}` : ''}).
+				{overwriteConfirm.action === 'copy'
+					? 'El agente que reciba este prompt va a reemplazarlo'
+					: 'Generarlo de nuevo lo reemplaza'}{#if loss}{' '}y se pierden <strong>{loss}</strong>{/if}.
+				{#if scope === 'explain' && hit.scope === 'review'}
+					Esa review ya incluye la explicación de los cambios.
+				{/if}
 			</p>
 			<div class="confirm-actions">
-				<button type="button" onclick={cancelRelaunchConfirm}>Cancelar</button>
-				<button type="button" class="primary" onclick={confirmRelaunch}>Relanzar</button>
+				<button type="button" onclick={cancelOverwrite}>Cancelar</button>
+				<button type="button" onclick={openInsteadOfOverwrite}>Abrir el existente</button>
+				<button type="button" class="primary" onclick={confirmOverwrite}>
+					{overwriteConfirm.action === 'copy' ? 'Copiar igual' : 'Pisar'}
+				</button>
 			</div>
 		</div>
 	{/if}
@@ -1375,7 +1389,8 @@
 				outputFilename,
 				acpSessionId: '',
 				status: 'starting',
-				busy: true
+				busy: true,
+				scope
 			}}
 			events={[]}
 			busy={true}
@@ -1543,7 +1558,27 @@
 			</div>
 
 			<div class="section-head">
-				<h2>2. Generar review</h2>
+				<h2>2. Generar</h2>
+			</div>
+			<div class="scope-choice" role="radiogroup" aria-label="Qué generar">
+				<label class:on={scope === 'review'}>
+					<input
+						type="radio"
+						name="scope"
+						checked={scope === 'review'}
+						onchange={() => setScope('review')}
+					/>
+					<span><strong>Review completa</strong><small>Explicación de los cambios y hallazgos.</small></span>
+				</label>
+				<label class:on={scope === 'explain'}>
+					<input
+						type="radio"
+						name="scope"
+						checked={scope === 'explain'}
+						onchange={() => setScope('explain')}
+					/>
+					<span><strong>Solo explicación</strong><small>Qué cambió y por qué, sin buscar problemas.</small></span>
+				</label>
 			</div>
 			<div class="mode-toggle">
 				{#if agentOptions.length || agentStream}
@@ -1606,7 +1641,7 @@
 							<span class="btn-spinner" aria-hidden="true"></span>
 							Lanzando…
 						{:else}
-							Lanzar review
+							{scope === 'explain' ? 'Generar explicación' : 'Lanzar review'}
 						{/if}
 					</button>
 				</div>
@@ -1790,6 +1825,9 @@
 									<span class="report-base"><span class="base-arrow" aria-hidden="true">→</span> {item.base || 'develop'}</span>
 									<span class="report-counts">
 										<span class="pill">{plural(item.groupCount, 'tema', 'temas')}</span>
+										{#if item.scope === 'explain'}
+											<span class="pill">solo explicación</span>
+										{/if}
 										{#if item.blockerCount}
 											<span class="pill bad">{plural(item.blockerCount, 'blocker', 'blockers')}</span>
 										{/if}
@@ -2292,6 +2330,48 @@
 	button:disabled {
 		opacity: 0.5;
 		cursor: not-allowed;
+	}
+
+	.scope-choice {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+		gap: 8px;
+		margin-bottom: 12px;
+	}
+
+	.scope-choice label {
+		display: flex;
+		align-items: flex-start;
+		gap: 8px;
+		padding: 9px 11px;
+		border: 1px solid var(--border);
+		border-radius: var(--radius);
+		cursor: pointer;
+	}
+
+	.scope-choice label.on {
+		border-color: var(--accent);
+	}
+
+	.scope-choice label:focus-within {
+		outline: 2px solid var(--accent);
+		outline-offset: 1px;
+	}
+
+	.scope-choice input {
+		width: auto;
+		margin: 2px 0 0;
+		accent-color: var(--accent);
+	}
+
+	.scope-choice strong {
+		display: block;
+		font-size: 12.5px;
+	}
+
+	.scope-choice small {
+		font-size: 11.5px;
+		color: var(--text-dim);
 	}
 
 	.mode-toggle {

@@ -50,6 +50,8 @@ export type AgentSessionInfo = {
 	acpSessionId: string;
 	status: SessionStatus;
 	busy: boolean;
+	/** Alcance pedido al lanzar; ausente en sesiones de chat. */
+	scope?: 'review' | 'explain';
 	/** Último mensaje de status (p. ej. el error que también se imprime en la CLI). */
 	statusMessage?: string;
 	/** No preguntar permisos denegados por la política en esta sesión. */

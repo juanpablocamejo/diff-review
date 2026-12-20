@@ -81,6 +81,7 @@ declare module '$review/lib/prompt.mjs' {
 		},
 		opts?: {
 			outputFilename?: string;
+			scope?: string;
 			acp?: boolean;
 			diffRelPath?: string | null;
 			mergeBase?: string;
@@ -103,6 +104,7 @@ declare module '$review/lib/prompt.mjs' {
 		},
 		opts: {
 			outputFilename: string;
+			scope?: string;
 			diffRelPath?: string | null;
 			diffFingerprint?: string;
 			includesWorktree?: boolean;
@@ -466,6 +468,19 @@ declare module '$review/lib/agent-login.mjs' {
 	>;
 }
 
+declare module '$review/lib/review-scope.mjs' {
+	export type ReviewScope = 'review' | 'explain';
+	export const REVIEW_SCOPES: ReviewScope[];
+	export function normalizeScope(value: unknown): ReviewScope;
+	export function reviewScopeOf(payload: unknown): ReviewScope;
+	export function describeReview(payload: unknown): {
+		scope: ReviewScope;
+		findingCount: number;
+		triagedCount: number;
+	};
+	export function findingsLossLabel(info?: { findingCount?: number; triagedCount?: number }): string;
+}
+
 declare module '$review/lib/review-meta.mjs' {
 	export function stampReviewProvenance(
 		filePath: string,
@@ -476,6 +491,7 @@ declare module '$review/lib/review-meta.mjs' {
 			generatedAt?: string;
 			diffFingerprint?: string;
 			agentSession?: { agentId: string; sessionId: string; outputFilename: string };
+			scope?: string;
 		}
 	): boolean;
 }
@@ -503,6 +519,7 @@ declare module '$review/lib/review-catalog.mjs' {
 		outputFilename: string;
 		agent?: string;
 		model?: string;
+		scope?: 'explain';
 	};
 	export function viewerIdOf(payload: unknown): string;
 	export function stampViewerId(filePath: string, preferred?: string): string;

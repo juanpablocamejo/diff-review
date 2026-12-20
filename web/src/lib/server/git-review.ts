@@ -15,6 +15,7 @@ import {
 import { decodePayload } from '$review/lib/json-payload.mjs';
 import { isOutputFilename, makeOutputFilename } from '$review/lib/output-name.mjs';
 import { prepareReviewPromptOpts } from '$review/lib/review-prep.mjs';
+import { describeReview } from '$review/lib/review-scope.mjs';
 import { stampReviewProvenance } from '$review/lib/review-meta.mjs';
 import {
 	adoptReviewFile,
@@ -32,7 +33,7 @@ import {
 	normalizeGitUrl
 } from '$review/lib/remote-repo.mjs';
 import { buildReview } from '$review/lib/review.mjs';
-import type { ReviewDocument, ReviewFile, RepoSource } from '$lib/report/types';
+import type { ReviewDocument, ReviewFile, ReviewScope, RepoSource } from '$lib/report/types';
 import { pickJsonFile, type PickedFile } from './pick-file';
 import { pickFolder } from './pick-folder';
 
@@ -139,14 +140,13 @@ export type DetectedOutput = {
 	model?: string;
 	generatedAt?: string;
 	agentId?: string;
+	/** Lo que se pierde si se pisa el archivo. Ausente si no se pudo leer. */
+	scope?: ReviewScope;
+	findingCount?: number;
+	triagedCount?: number;
 };
 
-type PeekedReviewMeta = {
-	agent?: string;
-	model?: string;
-	generatedAt?: string;
-	agentId?: string;
-};
+type PeekedReviewMeta = Omit<DetectedOutput, 'filename' | 'path' | 'mtimeMs'>;
 
 function peekStr(value: unknown): string {
 	return typeof value === 'string' ? value.trim() : '';
@@ -178,7 +178,8 @@ export function peekReviewMeta(filePath: string): PeekedReviewMeta {
 			...(agent ? { agent } : {}),
 			...(model ? { model } : {}),
 			...(generatedAt ? { generatedAt } : {}),
-			...(agentId ? { agentId } : {})
+			...(agentId ? { agentId } : {}),
+			...describeReview(payload)
 		};
 	} catch {
 		return {};
@@ -239,6 +240,12 @@ export function detectReviewOutput(repo: string, preferredName?: string): Detect
 		}
 	}
 	return best;
+}
+
+/** El JSON con ese nombre exacto, si ya existe (lo que pisaría una review nueva). */
+export function existingReviewFile(repo: string, filename: string): DetectedOutput | null {
+	const hit = detectReviewOutput(repo, filename);
+	return hit?.filename === filename ? hit : null;
 }
 
 /** Raíz de carpeta para leer `.diff-review/` sin exigir `.git` (reload del viewer). */
@@ -436,7 +443,7 @@ export function prepareLocalReview(input: {
 		const path = locateReviewFile(root, prepared.outputFilename);
 		if (path) stampReviewProvenance(path, { diffFingerprint: prepared.diffFingerprint });
 	}
-	return prepared;
+	return { ...prepared, existing: existingReviewFile(root, prepared.outputFilename) };
 }
 
 /** Nombre de salida con tips cortos del branch y la base (repo local). */

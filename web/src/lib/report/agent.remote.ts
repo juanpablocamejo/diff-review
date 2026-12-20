@@ -16,8 +16,9 @@ import {
 	setPermissionTrust as setSessionPermissionTrust,
 	startReview as startReviewSession
 } from '$lib/server/agent-sessions';
-import { prepareLocalReview, resolveOutputName } from '$lib/server/git-review';
+import { existingReviewFile, prepareLocalReview, resolveOutputName, type DetectedOutput } from '$lib/server/git-review';
 import type { AcpAgentOption, AcpModels, AgentSessionInfo, ChatMode } from './agent-events';
+import type { ReviewScope } from './types';
 
 function fail(err: unknown): never {
 	const message = err instanceof Error ? err.message : String(err);
@@ -80,6 +81,11 @@ function preparedOrThrow(repo: string, branch: string, base: string, outputFilen
 	return prepared;
 }
 
+/** `conflict`: ya hay un JSON con ese nombre y no se pidió pisarlo; no se lanzó nada. */
+export type StartReviewResult =
+	| { session: AgentSessionInfo; conflict?: undefined }
+	| { conflict: DetectedOutput; session?: undefined };
+
 export const startReview = command(
 	'unchecked',
 	async (input: {
@@ -90,23 +96,33 @@ export const startReview = command(
 		model?: string;
 		/** Si viene, la review nueva escribe ese JSON (no el nombre canónico del diff). */
 		outputFilename?: string;
-	}): Promise<AgentSessionInfo> => {
+		scope?: ReviewScope;
+		/** Nombre del JSON existente que el usuario confirmó pisar (si el diff cambió y es otro, se vuelve a avisar). */
+		overwrite?: string;
+	}): Promise<StartReviewResult> => {
 		try {
 			const repo = String(input?.repo || '').trim();
 			const branch = String(input?.branch || '').trim();
 			const base = String(input?.base || 'develop').trim();
 			if (!repo || !branch) throw new Error('Faltan repo y branch.');
 			const outputFilename = String(input?.outputFilename || '').trim() || undefined;
+			const overwrite = String(input?.overwrite || '').trim();
+			// Antes de preparar: con nombre fijo, preparar ya estampa la huella en el JSON existente.
+			const named = outputFilename && outputFilename !== overwrite ? existingReviewFile(repo, outputFilename) : null;
+			if (named) return { conflict: named };
 			const prepared = preparedOrThrow(repo, branch, base, outputFilename);
-			return startReviewSession({
+			if (prepared.existing && prepared.existing.filename !== overwrite) return { conflict: prepared.existing };
+			const session = startReviewSession({
 				repo,
 				branch,
 				base,
 				outputFilename: prepared.outputFilename,
 				agentId: String(input?.agentId || ''),
 				model: String(input?.model || '').trim() || undefined,
+				scope: input?.scope,
 				prepared
 			});
+			return { session };
 		} catch (err) {
 			fail(err);
 		}
@@ -123,6 +139,8 @@ export const startUpdateReview = command(
 		outputFilename: string;
 		agentId: string;
 		model?: string;
+		/** El del reporte: actualizar una explicación no la convierte en review. */
+		scope?: ReviewScope;
 	}): Promise<AgentSessionInfo> => {
 		try {
 			const repo = String(input?.repo || '').trim();
@@ -139,6 +157,7 @@ export const startUpdateReview = command(
 				agentId: String(input?.agentId || ''),
 				model: String(input?.model || '').trim() || undefined,
 				update: true,
+				scope: input?.scope,
 				prepared
 			});
 		} catch (err) {

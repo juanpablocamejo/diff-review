@@ -10,6 +10,7 @@ import type {
 	ReviewGroup,
 	ReviewSkipped
 } from './types';
+import { normalizeScope, reviewScopeOf } from '$review/lib/review-scope.mjs';
 
 function parseLineRange(value: unknown): { side: 'new' | 'old'; start: number; end: number } | null {
 	const raw = String(value ?? '').trim();
@@ -71,6 +72,8 @@ export function parseReportMeta(raw: unknown, fallback: Partial<ReportMeta> = {}
 		undefined;
 	const diffFingerprint =
 		str(nested.diffFingerprint ?? rec.diffFingerprint) || str(fallback.diffFingerprint) || undefined;
+	// Sin fallback: el alcance es del archivo, no del formulario ni del reporte anterior.
+	const scope = str(nested.scope);
 	const viewerId = str(nested.viewerId ?? rec.viewerId) || str(fallback.viewerId) || undefined;
 	return {
 		source,
@@ -85,8 +88,14 @@ export function parseReportMeta(raw: unknown, fallback: Partial<ReportMeta> = {}
 		agentSession: parseAgentSession(nested.agentSession ?? rec.agentSession) || fallback.agentSession,
 		...(outputFilename ? { outputFilename } : {}),
 		...(diffFingerprint ? { diffFingerprint } : {}),
-		...(viewerId ? { viewerId } : {})
+		...(viewerId ? { viewerId } : {}),
+		...(scope ? { scope: normalizeScope(scope) } : {})
 	};
+}
+
+/** Reporte generado como solo explicación y que sigue sin hallazgos. */
+export function isExplainOnly(report: { meta: ReportMeta; document: ReviewDocument }): boolean {
+	return reviewScopeOf({ meta: report.meta, findings: report.document.findings }) === 'explain';
 }
 
 /** `meta.viewerId` del JSON, si ya está. No inventa uno. */
@@ -120,7 +129,8 @@ export function serializeReviewPayload(document: ReviewDocument, meta: ReportMet
 				...(meta.modelLabel ? { modelLabel: meta.modelLabel } : {}),
 				...(meta.diffFingerprint ? { diffFingerprint: meta.diffFingerprint } : {}),
 				...(meta.outputFilename ? { outputFilename: meta.outputFilename } : {}),
-				...(meta.viewerId ? { viewerId: meta.viewerId } : {})
+				...(meta.viewerId ? { viewerId: meta.viewerId } : {}),
+				...(meta.scope ? { scope: meta.scope } : {})
 			},
 			...document
 		},

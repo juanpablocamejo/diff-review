@@ -103,6 +103,9 @@ export type LineRange = {
 
 export type RepoSource = 'local' | 'url';
 
+/** `explain` = solo explicación de los cambios, sin buscar hallazgos. */
+export type ReviewScope = 'review' | 'explain';
+
 export type ReportMeta = {
 	source: RepoSource;
 	repo: string;
@@ -132,6 +135,8 @@ export type ReportMeta = {
 	 * del archivo (hash del diff, regenerate con timestamp) puede cambiar y el link sigue.
 	 */
 	viewerId?: string;
+	/** Alcance pedido al generar. Ausente = review completa. */
+	scope?: ReviewScope;
 };
 
 export type AgentSessionRef = {
@@ -172,6 +177,8 @@ export type SavedReportSummary = {
 	intent: string;
 	agent?: string;
 	model?: string;
+	/** Presente solo si el reporte es una explicación sin hallazgos. */
+	scope?: 'explain';
 	/** Puntero a `.diff-review/<name>` (o al JSON viejo en la raíz) para borrar y reabrir. */
 	outputFilename?: string;
 };

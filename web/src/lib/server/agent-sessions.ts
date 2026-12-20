@@ -39,6 +39,7 @@ import {
 	withCopilotLoginHost
 } from '$review/lib/agent-login.mjs';
 import { checkReportFile, formatCheckReport } from '$review/lib/check-report.mjs';
+import { normalizeScope } from '$review/lib/review-scope.mjs';
 import { stampReviewProvenance } from '$review/lib/review-meta.mjs';
 import { buildPrompt, buildUpdatePrompt, outputRelPath, validateCliCommand } from '$review/lib/prompt.mjs';
 import { getRemoteUrl } from '$review/lib/git.mjs';
@@ -201,6 +202,7 @@ function info(entry: Entry): AgentSessionInfo {
 		status,
 		busy,
 		statusMessage,
+		scope,
 		sessionAllowDenied
 	} = entry;
 	return {
@@ -215,6 +217,7 @@ function info(entry: Entry): AgentSessionInfo {
 		acpSessionId,
 		status,
 		busy,
+		...(scope ? { scope } : {}),
 		sessionTrust: Boolean(sessionAllowDenied),
 		...(statusMessage ? { statusMessage } : {})
 	};
@@ -365,7 +368,7 @@ export async function openAgentLogout(input: {
 		entry.starting = null;
 		entry.busy = false;
 		entry.pendingAuthMethods = null;
-		entry.authResume = entry.authResume || (entry.seed || entry.diffText ? 'review' : 'chat');
+		entry.authResume = entry.authResume || (entry.seed ? 'review' : 'chat');
 	}
 
 	const cli = await runAgentLogout(agentId, {
@@ -760,7 +763,7 @@ function checkEntryReport(entry: Entry) {
 
 /** Prompt cuando el JSON existe pero no pasa validación (auto-fix o Reintentar). */
 function invalidJsonFixPrompt(entry: Entry, path: string, result: { ok: boolean; errors: string[]; notes: string[] }) {
-	return `${formatCheckReport(path, validateCliCommand(entry.outputFilename), result)}
+	return `${formatCheckReport(path, validateCliCommand(entry.outputFilename), { ...result, file: path })}
 
 Critical: fix ONLY the listed schema/validation errors above. Do NOT regenerate or reshuffle findings unnecessarily. Preserve existing finding ids and any \`resolution\` fields when possible. Do NOT only bump meta.generatedAt or rewrite notes. Edit \`${outputRelPath(entry.outputFilename).replace(/\\/g, '/')}\` so every problem above is fixed (add blocks or skipped for each missing path). Do not claim success until coverage is complete.
 
@@ -840,6 +843,8 @@ async function checkOutput(entry: Entry, since: number, retriesLeft: number): Pr
 			modelLabel: entry.acp?.models.find((o) => o.value === entry.model)?.name,
 			// La fecha de la review la ponemos nosotros (la del agente no es confiable); un edit desde el chat no la cambia.
 			...(entry.mode === 'review' ? { generatedAt: new Date().toISOString() } : {}),
+			// Solo en el turno que genera: si después se piden hallazgos por chat, no hay que descartarlos.
+			...(entry.mode === 'review' && entry.scope ? { scope: entry.scope } : {}),
 			...(entry.diffFingerprint ? { diffFingerprint: entry.diffFingerprint } : {}),
 			agentSession: { agentId: entry.agentId, sessionId: entry.acpSessionId, outputFilename: entry.outputFilename }
 		});
@@ -996,11 +1001,14 @@ export function startReview(input: {
 	id?: string;
 	/** Actualizar el JSON existente en vez de generar una review nueva. */
 	update?: boolean;
+	/** `explain` = solo explicar los cambios, sin hallazgos. Ausente = review completa. */
+	scope?: string;
 	/** Diff ya escrito por el caller (mismo resultado que `prepareReviewPromptOpts`). */
 	prepared?: ReturnType<typeof prepareReviewPromptOpts>;
 }): AgentSessionInfo {
 	const agent = findAgent(input.agentId);
 	const entry = newEntry(agent, { ...input, model: input.model || '' });
+	entry.scope = normalizeScope(input.scope);
 	if (input.prepared?.diffFingerprint) entry.diffFingerprint = input.prepared.diffFingerprint;
 	if (input.prepared?.files) entry.diffPaths = input.prepared.files.map((f) => f.path);
 	emit(entry, { type: 'phase', phase: 'diff', detail: input.update ? 'Preparando la actualización…' : 'Calculando el diff…' });
@@ -1079,10 +1087,15 @@ async function continueReviewAfterDiff(
 		emit(entry, { type: 'status', status: 'error', message: msg });
 		return;
 	}
+	const explain = entry.scope === 'explain';
 	emit(entry, {
 		type: 'phase',
 		phase: 'agent',
-		detail: input.update ? 'El agente está actualizando la review…' : 'El agente está revisando el branch…'
+		detail: input.update
+			? `El agente está actualizando la ${explain ? 'explicación' : 'review'}…`
+			: explain
+				? 'El agente está explicando los cambios…'
+				: 'El agente está revisando el branch…'
 	});
 	const meta = {
 		source: 'local' as const,
@@ -1091,13 +1104,14 @@ async function continueReviewAfterDiff(
 		base: input.base,
 		remoteUrl: getRemoteUrl(input.repo) || undefined
 	};
-	const review = input.update ? buildUpdatePrompt(meta, promptOpts) : buildPrompt(meta, promptOpts);
+	const scoped = { ...promptOpts, scope: entry.scope };
+	const review = input.update ? buildUpdatePrompt(meta, scoped) : buildPrompt(meta, scoped);
 	const prompt = `${review}\n\n${TOOL_RULES}\n\n${SERVER_VALIDATES}`;
 	void runTurn(entry, prompt, 'review', {
 		model: input.model,
 		shown: input.update
-			? `Actualizar review de ${input.branch} contra ${input.base}`
-			: `Review de ${input.branch} contra ${input.base}`
+			? `Actualizar ${explain ? 'explicación' : 'review'} de ${input.branch} contra ${input.base}`
+			: `${explain ? 'Explicación' : 'Review'} de ${input.branch} contra ${input.base}`
 	});
 }
 
@@ -1241,7 +1255,7 @@ export function retryReview(id: string): AgentSessionInfo {
 	const prompt =
 		existing && !existing.result.ok
 			? invalidJsonFixPrompt(entry, existing.path, existing.result)
-			: `Continue the code review. For \`${posixRel}\`: Read it first if it exists, then Edit/Write the full JSON (forward slashes only). Do not mkdir. Never use shell redirection.
+			: `${entry.scope === 'explain' ? 'Continue the explanation of the changes (not a code review: keep "findings" as []).' : 'Continue the code review.'} For \`${posixRel}\`: Read it first if it exists, then Edit/Write the full JSON (forward slashes only). Do not mkdir. Never use shell redirection.
 
 ${TOOL_RULES}
 

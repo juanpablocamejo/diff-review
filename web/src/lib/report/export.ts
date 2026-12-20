@@ -1,5 +1,5 @@
 import { hunkCovers, lineInRange, parseUnifiedDiff, type DiffLine } from './diff';
-import { serializeReviewPayload } from './document';
+import { isExplainOnly, serializeReviewPayload } from './document';
 import {
 	displayGroupTitle,
 	findingKindLabel,
@@ -46,6 +46,15 @@ export const EXPORT_SECTION_OPTIONS: { id: ExportSection; label: string; hint: s
 
 export const DEFAULT_EXPORT_SECTIONS: ExportSection[] = EXPORT_SECTION_OPTIONS.map((s) => s.id);
 
+const FINDING_SECTIONS: ExportSection[] = ['findings', 'fixes', 'snippets'];
+
+/** Secciones que aplican al reporte: una explicación no tiene hallazgos que exportar. */
+export function exportSectionOptions(report: SavedReport) {
+	return isExplainOnly(report)
+		? EXPORT_SECTION_OPTIONS.filter((o) => !FINDING_SECTIONS.includes(o.id))
+		: EXPORT_SECTION_OPTIONS;
+}
+
 export type ExportOptions = {
 	/** summary = sin snippets de diff; full = con recortes por hallazgo. Ignorado si hay `sections`. */
 	mode?: ExportMode;
@@ -53,7 +62,12 @@ export type ExportOptions = {
 	sections?: ExportSection[];
 };
 
-function resolveSections(options: ExportOptions): Set<ExportSection> {
+function resolveSections(report: SavedReport, options: ExportOptions): Set<ExportSection> {
+	const available = new Set(exportSectionOptions(report).map((o) => o.id));
+	return new Set([...requestedSections(options)].filter((id) => available.has(id)));
+}
+
+function requestedSections(options: ExportOptions): Set<ExportSection> {
 	if (options.sections?.length) return new Set(options.sections);
 	if (options.mode === 'summary') {
 		return new Set<ExportSection>([
@@ -225,14 +239,15 @@ function mergeTitle(meta: SavedReport['meta']) {
 
 /** Markdown legible para compartir o archivar el review. */
 export function buildMarkdown(report: SavedReport, options: ExportOptions = {}): string {
-	const sections = resolveSections(options);
+	const sections = resolveSections(report, options);
 	const includeFindings = hasSection(sections, 'findings') || hasSection(sections, 'fixes');
 	const { meta, document: doc } = report;
 	const stats = severityStats(doc);
 	const findings = sortedFindings(doc);
+	const explainOnly = isExplainOnly(report);
 	const lines: string[] = [];
 
-	lines.push(`# Review · \`${mergeTitle(meta)}\``);
+	lines.push(`# ${explainOnly ? 'Explicación' : 'Review'} · \`${mergeTitle(meta)}\``);
 	lines.push('');
 	const provenance = [meta.agent, meta.modelLabel || meta.model].filter(Boolean).join(' · ');
 	lines.push(
@@ -262,7 +277,8 @@ export function buildMarkdown(report: SavedReport, options: ExportOptions = {}):
 		lines.push('| | |');
 		lines.push('|---|---|');
 		lines.push(`| Temas | ${doc.groups.length} |`);
-		lines.push(`| Hallazgos | ${doc.findings.length} |`);
+		if (explainOnly) lines.push('| Alcance | Solo explicación (no se buscaron hallazgos) |');
+		else lines.push(`| Hallazgos | ${doc.findings.length} |`);
 		if (stats.blocking) lines.push(`| Bloqueantes | **${stats.blocking}** |`);
 		if (stats.high) lines.push(`| Alta | ${stats.high} |`);
 		if (stats.med) lines.push(`| Media | ${stats.med} |`);
@@ -393,15 +409,16 @@ export function buildHtml(
 	options: ExportOptions = {},
 	{ interactive = true }: HtmlBuildOptions = {}
 ): string {
-	const sections = resolveSections(options);
+	const sections = resolveSections(report, options);
 	const includeFindings = hasSection(sections, 'findings') || hasSection(sections, 'fixes');
 	const { meta, document: doc } = report;
-	const title = `Review · ${mergeTitle(meta)}`;
+	const explainOnly = isExplainOnly(report);
+	const title = `${explainOnly ? 'Explicación' : 'Review'} · ${mergeTitle(meta)}`;
 	const stats = severityStats(doc);
 	const findings = sortedFindings(doc);
 	const partial =
 		options.sections?.length &&
-		options.sections.length < DEFAULT_EXPORT_SECTIONS.length &&
+		sections.size < exportSectionOptions(report).length &&
 		!hasSection(sections, 'snippets');
 	// Plegados al abrir el archivo para poder recorrerlo; en el PDF va todo abierto.
 	const openAttr = interactive ? '' : ' open';
@@ -509,7 +526,7 @@ export function buildHtml(
 	const statsHtml = hasSection(sections, 'summary')
 		? `<div class="stats">
     <span class="stat"><strong>${doc.groups.length}</strong> ${pluralWord(doc.groups.length, 'tema', 'temas')}</span>
-    <span class="stat"><strong>${doc.findings.length}</strong> ${pluralWord(doc.findings.length, 'hallazgo', 'hallazgos')}</span>
+    ${explainOnly ? '<span class="stat">Solo explicación (no se buscaron hallazgos)</span>' : `<span class="stat"><strong>${doc.findings.length}</strong> ${pluralWord(doc.findings.length, 'hallazgo', 'hallazgos')}</span>`}
     ${chips}
   </div>`
 		: '';
@@ -883,10 +900,10 @@ export async function downloadReport(
 	format: ExportFormat,
 	options: ExportOptions = {}
 ) {
-	const sections = resolveSections(options);
+	const sections = resolveSections(report, options);
 	const base = slugBase(report);
 	const partial =
-		options.sections?.length && options.sections.length < DEFAULT_EXPORT_SECTIONS.length;
+		options.sections?.length && sections.size < exportSectionOptions(report).length;
 	const suffix =
 		format !== 'json' && (partial || options.mode === 'summary') ? '-parcial' : '';
 

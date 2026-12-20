@@ -1,11 +1,12 @@
 <script lang="ts">
 	import {
 		DEFAULT_EXPORT_SECTIONS,
-		EXPORT_SECTION_OPTIONS,
 		downloadReport,
+		exportSectionOptions,
 		type ExportFormat,
 		type ExportSection
 	} from './export';
+	import { isExplainOnly } from './document';
 	import type { SavedReport } from './types';
 
 	let {
@@ -26,8 +27,10 @@
 	);
 	let format = $state<ExportFormat>('md');
 
+	const sectionOptions = $derived(exportSectionOptions(report));
+	const explainOnly = $derived(isExplainOnly(report));
 	const selected = $derived(
-		EXPORT_SECTION_OPTIONS.map((o) => o.id).filter((id) => sections[id])
+		sectionOptions.map((o) => o.id).filter((id) => sections[id])
 	);
 	const canExport = $derived(format === 'json' || selected.length > 0);
 
@@ -88,16 +91,18 @@
 		onkeydown={(e) => e.stopPropagation()}
 	>
 		<h2 id="export-title">Exportar reporte</h2>
-		<p class="lead">Elegí el formato y qué secciones incluir (útil para compartir solo hallazgos + fixes).</p>
+		<p class="lead">Elegí el formato y qué secciones incluir{explainOnly ? '' : ' (útil para compartir solo hallazgos + fixes)'}.</p>
 
 		<div class="presets">
-			<button type="button" class="ghost" onclick={presetShare}>Hallazgos + fixes</button>
+			{#if !explainOnly}
+				<button type="button" class="ghost" onclick={presetShare}>Hallazgos + fixes</button>
+			{/if}
 			<button type="button" class="ghost" onclick={presetAll}>Todo</button>
 		</div>
 
 		<fieldset class="sections" disabled={format === 'json'}>
 			<legend>Secciones</legend>
-			{#each EXPORT_SECTION_OPTIONS as opt (opt.id)}
+			{#each sectionOptions as opt (opt.id)}
 				<label class="check">
 					<input type="checkbox" bind:checked={sections[opt.id]} />
 					<span class="label">{opt.label}</span>

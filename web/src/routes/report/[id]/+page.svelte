@@ -2,7 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { acpAgentModels, acpAgents, startReview, startUpdateReview } from '$lib/report/agent.remote';
-	import { deleteReviewOutput, prepareReview } from '$lib/report/git.remote';
+	import { deleteReviewOutput, prepareReview, type DetectedOutput } from '$lib/report/git.remote';
 	import { buildPrompt, buildUpdatePrompt, makeStampedOutputFilename } from '$lib/report/prompts';
 	import type { AcpAgentOption, AcpModels } from '$lib/report/agent-events';
 	import AgentIcon from '$lib/report/AgentIcon.svelte';
@@ -15,7 +15,8 @@
 	import ReportView from '$lib/report/ReportView.svelte';
 	import { resolveSavedReport } from '$lib/report/resolve-report';
 	import { canLoadFromDisk, deleteReport, reportOutputFilename, updateReportMeta } from '$lib/report/storage';
-	import type { SavedReport } from '$lib/report/types';
+	import { isExplainOnly } from '$lib/report/document';
+	import type { ReviewScope, SavedReport } from '$lib/report/types';
 	import BrandMark from '$lib/BrandMark.svelte';
 	import Icon from '$lib/Icon.svelte';
 	import ThemeToggle from '$lib/ThemeToggle.svelte';
@@ -80,6 +81,7 @@
 		diffFingerprint: string;
 		includesWorktree: boolean;
 		empty: boolean;
+		existing?: DetectedOutput | null;
 		mergeBase?: string;
 		branchSha?: string;
 		baseSha?: string;
@@ -158,10 +160,15 @@
 		regenModel = matchSavedModel(agentId, String(report.meta.model || '').trim());
 	}
 
+	const explainOnly = $derived(report ? isExplainOnly(report) : false);
+	/** Actualizar y regenerar mantienen el alcance del reporte abierto. */
+	const reportScope = $derived<ReviewScope>(explainOnly ? 'explain' : 'review');
+
 	function freshReviewPrompt(prepared: PreparedDiff, acp: boolean): string {
 		if (!report) return '';
 		return buildPrompt(report.meta, {
 			outputFilename: prepared.outputFilename,
+			scope: reportScope,
 			acp,
 			diffRelPath: prepared.diffRelPath,
 			diffFingerprint: prepared.diffFingerprint,
@@ -280,8 +287,8 @@
 					'El diff está vacío (ni commits ni cambios sin commitear). No hay nada nuevo que analizar.';
 				return;
 			}
-			const currentName = reportFilename(report);
-			if (currentName && prepared.outputFilename === currentName) {
+			// Regenerar crea otro archivo: si el nombre canónico ya existe (este reporte u otro), no se pisa.
+			if (prepared.existing || prepared.outputFilename === reportFilename(report)) {
 				prepared = await prepareFreshDiff(
 					makeStampedOutputFilename({
 						branchSha: prepared.branchSha,
@@ -380,6 +387,7 @@
 			updateUnchanged = Boolean(stored && stored === prepared.diffFingerprint);
 			updatePrompt = buildUpdatePrompt(report.meta, {
 				outputFilename: filename,
+				scope: reportScope,
 				diffRelPath: prepared.diffRelPath,
 				diffFingerprint: prepared.diffFingerprint,
 				includesWorktree: prepared.includesWorktree,
@@ -445,6 +453,7 @@
 			updateFingerprint = prepared.diffFingerprint;
 			const prompt = buildUpdatePrompt(report.meta, {
 				outputFilename: filename,
+				scope: reportScope,
 				diffRelPath: prepared.diffRelPath,
 				diffFingerprint: prepared.diffFingerprint,
 				includesWorktree: prepared.includesWorktree,
@@ -475,10 +484,17 @@
 				base: report.meta.base || 'develop',
 				agentId,
 				model: regenModel,
-				outputFilename: regenPrepared.outputFilename
+				outputFilename: regenPrepared.outputFilename,
+				scope: reportScope
 			});
+			if (started.conflict) {
+				// Apareció después de abrir el diálogo: volver a elegir un nombre libre.
+				await prepareRegenerate();
+				regenError = `${started.conflict.filename} ya existe. Ya elegí otro nombre: volvé a lanzar.`;
+				return;
+			}
 			updateOpen = false;
-			await goto(`${resolve('/')}?agent=${encodeURIComponent(started.id)}`);
+			await goto(`${resolve('/')}?agent=${encodeURIComponent(started.session.id)}`);
 		} catch (err) {
 			regenError = err instanceof Error ? err.message : String(err);
 		} finally {
@@ -506,7 +522,8 @@
 				base: report.meta.base || 'develop',
 				outputFilename: filename,
 				agentId,
-				model: report.meta.model
+				model: report.meta.model,
+				scope: reportScope
 			});
 			rememberFingerprint();
 			updateOpen = false;
@@ -825,7 +842,8 @@
 						</div>
 					{/if}
 				</div>
-				<button type="button" class="text-btn" onclick={() => void openUpdateReview()}>Actualizar review</button>
+				<button type="button" class="text-btn" onclick={() => void openUpdateReview()}
+					>{explainOnly ? 'Actualizar explicación' : 'Actualizar review'}</button>
 				<button
 					type="button"
 					class="icon-btn"
@@ -926,7 +944,7 @@
 				aria-labelledby="update-review-title"
 			>
 				<h2 id="update-review-title">Volver a analizar</h2>
-				<div class="mode-choice" role="radiogroup" aria-label="Qué hacer con la review">
+				<div class="mode-choice" role="radiogroup" aria-label="Qué hacer con el reporte">
 					<button
 						type="button"
 						role="radio"
@@ -951,8 +969,13 @@
 						<p>Preparando el diff del working tree…</p>
 					{:else}
 						<p>
-							El agente lee esta review (json) y los nuevos cambios en los archivos para actualizarla, marcando como
-							corregido o ignorado lo que corresponda.
+							{#if explainOnly}
+								El agente lee esta explicación (json) y los nuevos cambios en los archivos para actualizarla. No
+								busca hallazgos.
+							{:else}
+								El agente lee esta review (json) y los nuevos cambios en los archivos para actualizarla, marcando
+								como corregido o ignorado lo que corresponda.
+							{/if}
 						</p>
 						{#if updateUnchanged}
 							<p class="update-warn">
@@ -979,7 +1002,8 @@
 					<p>Preparando el diff del working tree…</p>
 				{:else}
 					<p>
-						El agente arma una review nueva a partir de los cambios actuales, sin partir de esta review.
+						El agente arma una {explainOnly ? 'explicación' : 'review'} nueva a partir de los cambios actuales, en otro
+						archivo. Este reporte no se toca.
 					</p>
 					{#if updateAgents.length}
 						<div class="update-fields">
@@ -1033,7 +1057,7 @@
 						disabled={!promptReady || modeBusy || !updateAgents.length || fingerprintGate || (!updatingReview && !regenAgentId)}
 						title={updatingReview
 							? updateLaunchNote || 'Lanzar el agente con el prompt de actualización'
-							: 'Lanzar una review nueva'}
+							: `Lanzar una ${explainOnly ? 'explicación' : 'review'} nueva`}
 						onclick={() => void launchUpdate()}
 					>
 						{updateBusy ? 'Lanzando…' : 'Lanzar agente'}

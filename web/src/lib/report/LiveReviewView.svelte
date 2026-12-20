@@ -310,7 +310,7 @@
 	const launchingTitle = $derived(
 		/Lanzando/i.test(lastStatusMessage)
 			? lastStatusMessage
-			: /revisando/i.test(lastStatusMessage)
+			: /revisando|explicando/i.test(lastStatusMessage)
 				? lastStatusMessage
 				: `Lanzando ${info.agentLabel}…`
 	);
@@ -403,6 +403,12 @@
 					<dt>Modelo</dt>
 					<dd>{info.model || 'por defecto'}</dd>
 				</div>
+				{#if info.scope === 'explain'}
+					<div>
+						<dt>Alcance</dt>
+						<dd>Solo explicación</dd>
+					</div>
+				{/if}
 				<div>
 					<dt>Salida</dt>
 					<dd title={info.outputFilename}>{info.outputFilename}</dd>

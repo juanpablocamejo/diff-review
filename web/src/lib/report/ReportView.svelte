@@ -14,7 +14,7 @@
 	import type { AcpAgentOption } from './agent-events';
 	import { fileAnchor, groupFileAnchor, scrollToAnchor } from './anchors';
 	import { askDraftFinding } from './labels';
-	import { reviewSeedPayload } from './document';
+	import { isExplainOnly, reviewSeedPayload } from './document';
 	import { fileLines, writeReviewOutput } from './git.remote';
 	import { buildFixPromptText, buildPublishText, splitFixSummary, type PublishPlatform } from './prompts';
 	import {
@@ -87,6 +87,7 @@
 		return installedAgents.some((a) => a.id === preferred) ? preferred : '';
 	});
 	/** Mismo nombre corto que el botón del header / chat (Claude, Cursor, … o "Agente"). */
+	const explainOnly = $derived(isExplainOnly(report));
 	let reportMode = $state<'explore' | 'findings'>('explore');
 	let activeFindingId = $state<string | null>(null);
 	let decided = $state<Record<string, boolean>>({});
@@ -503,6 +504,7 @@
 				{activeFindingId}
 				onselectfinding={(id) => (activeFindingId = id)}
 				{activeExploreFile}
+				{explainOnly}
 			/>
 
 			{#if !sidebarCollapsed}
@@ -602,15 +604,17 @@
 		{/if}
 	</div>
 
-	<ReportFooter
-		{reviewedLabel}
-		hasFixSelection={fixSelectionCount > 0}
-		{fixSelectionCount}
-		{ignoredCount}
-		onfixwithagent={openCopyFixPrompt}
-		onopenpublishprompt={openPublishPrompt}
-		onpurgeignored={purgeIgnored}
-	/>
+	{#if !explainOnly}
+		<ReportFooter
+			{reviewedLabel}
+			hasFixSelection={fixSelectionCount > 0}
+			{fixSelectionCount}
+			{ignoredCount}
+			onfixwithagent={openCopyFixPrompt}
+			onopenpublishprompt={openPublishPrompt}
+			onpurgeignored={purgeIgnored}
+		/>
+	{/if}
 </div>
 
 <style>

@@ -22,6 +22,7 @@
 		onselectfile,
 		showResolved = false,
 		onshowresolved,
+		explainOnly = false,
 		/** Archivo visible en Explore (tema + path), para resaltar en el acordeón. */
 		activeExploreFile = null
 	}: {
@@ -36,6 +37,8 @@
 		onselectfile: (path: string, groupId?: string) => void;
 		showResolved?: boolean;
 		onshowresolved?: (value: boolean) => void;
+		/** Reporte sin búsqueda de hallazgos: no hay pestaña (un "0" se leería como "sin problemas"). */
+		explainOnly?: boolean;
 		activeExploreFile?: { groupId: string; path: string } | null;
 	} = $props();
 
@@ -245,6 +248,12 @@
 
 <div class="sidebar" class:collapsed>
 	{#if !collapsed}
+		{#if explainOnly}
+			<p class="scope-note">
+				<strong>Solo explicación</strong>
+				No se buscaron hallazgos.
+			</p>
+		{:else}
 		<div class="mode-toggle">
 			<button type="button" class:on={mode === 'explore'} onclick={() => onsetmode('explore')}>Explorar</button>
 			<button type="button" class:on={mode === 'findings'} onclick={() => onsetmode('findings')}>
@@ -256,6 +265,7 @@
 				</span>
 			</button>
 		</div>
+		{/if}
 
 		{#if mode === 'explore'}
 			<div class="panel explore-panel">
@@ -690,6 +700,20 @@
 
 	.sidebar.collapsed {
 		border-right: 0;
+	}
+
+	.scope-note {
+		margin: 0 14px 12px;
+		font-size: 11.5px;
+		line-height: 1.4;
+		color: var(--text-dim);
+		flex-shrink: 0;
+	}
+
+	.scope-note strong {
+		display: block;
+		font-size: 12px;
+		color: var(--text);
 	}
 
 	.mode-toggle {
