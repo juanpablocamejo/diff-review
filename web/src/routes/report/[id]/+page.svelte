@@ -613,7 +613,8 @@
 		};
 
 		const tick = async () => {
-			if (stopped) return;
+			// Pestaña oculta: no leer el JSON; al volver se mira de inmediato.
+			if (stopped || document.visibilityState === 'hidden') return;
 			let hash: string | null = null;
 			try {
 				hash = await untrack(() => reviewOutputHash({ repo, filename }));
@@ -667,9 +668,14 @@
 		const interval = setInterval(() => {
 			void tick();
 		}, REPORT_JSON_POLL_MS);
+		const onVisible = () => {
+			if (document.visibilityState === 'visible') void tick();
+		};
+		document.addEventListener('visibilitychange', onVisible);
 		void tick();
 		return () => {
 			stopped = true;
+			document.removeEventListener('visibilitychange', onVisible);
 			clearInterval(interval);
 			if (timer) clearTimeout(timer);
 		};

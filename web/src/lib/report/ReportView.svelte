@@ -15,6 +15,7 @@
 	import { fileAnchor, groupFileAnchor, scrollToAnchor } from './anchors';
 	import { askDraftFinding } from './labels';
 	import { isExplainOnly, reviewSeedPayload } from './document';
+	import { refreshReportFromDisk } from './refresh-report';
 	import { fileLines, writeReviewOutput } from './git.remote';
 	import { buildFixPromptText, buildPublishText, splitFixSummary, type PublishPlatform } from './prompts';
 	import {
@@ -178,7 +179,7 @@
 		const payload = pendingFixApplied;
 		if (!payload?.findingIds?.length) return;
 		untrack(() => {
-			applyFixFromAgent(payload.findingIds, payload.summary || '');
+			void applyFixFromAgent(payload.findingIds, payload.summary || '');
 			onpendingfixappliedconsumed?.();
 		});
 	});
@@ -326,8 +327,39 @@
 		void persistTriageState(next);
 	}
 
-	function applyFixFromAgent(findingIds: string[], summary: string) {
+	/**
+	 * Cierre de un turno de Resolver. Si el reporte vive en disco, manda el JSON: el agente marca
+	 * `corrected` solo lo que arregló y lo demás queda como estaba. Si no hay JSON en disco, el
+	 * resumen del agente es la única señal y se marcan todos los pedidos.
+	 */
+	async function applyFixFromAgent(findingIds: string[], summary: string) {
 		const details = splitFixSummary(summary, findingIds);
+		if (canLoadFromDisk(report.meta)) {
+			let fresh: SavedReport | null = null;
+			try {
+				fresh = await refreshReportFromDisk(report);
+			} catch (err) {
+				console.error('No se pudo releer el JSON después de Resolver:', err);
+			}
+			if (fresh) {
+				onreportupdated?.(fresh);
+				await tick();
+				// El agente marcó Corregido sin detalle: completarlo con lo que respondió en el chat.
+				const ids = new Set(findingIds);
+				const missing = fresh.document.findings.filter(
+					(f) => ids.has(f.id) && f.resolution?.kind === 'corrected' && !String(f.resolution.detail || '').trim()
+				);
+				if (!missing.length) return;
+				const next = mergeTriage(triageFromFindings(fresh.document.findings), currentTriage());
+				for (const f of missing) next.fixedDetail[f.id] = details[f.id] || summary.trim();
+				decided = next.decided;
+				fixSelected = next.fixSelected;
+				corrected = next.corrected;
+				fixedDetail = next.fixedDetail;
+				await persistTriageState(next);
+				return;
+			}
+		}
 		const next: TriageState = {
 			decided: { ...decided },
 			fixSelected: { ...fixSelected },

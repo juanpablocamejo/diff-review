@@ -10,7 +10,7 @@ import type {
 	ReviewGroup,
 	ReviewSkipped
 } from './types';
-import { normalizeScope, reviewScopeOf } from '$review/lib/review-scope.mjs';
+import { normalizeScope, reviewScopeOf } from '../../../../lib/review-scope.mjs';
 
 function parseLineRange(value: unknown): { side: 'new' | 'old'; start: number; end: number } | null {
 	const raw = String(value ?? '').trim();
