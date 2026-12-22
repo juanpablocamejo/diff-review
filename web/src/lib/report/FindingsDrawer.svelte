@@ -48,7 +48,7 @@
 	<div class="backdrop" onclick={onclose} role="presentation"></div>
 {/if}
 
-<div class="drawer" class:open>
+<div class={['drawer', { open }]}>
 	{#if filePath}
 		<div class="drawer-head">
 			<span class="drawer-title" title={filePath}>
@@ -106,18 +106,19 @@
 											>✕</button
 										>
 									</div>
+								{:else if f.ignored}
+									<div class="decision-group ignored">
+										<span class="ignored-label">Ignorado</span>
+										<button type="button" class="clear" title="Limpiar decisión" onclick={() => onclear(f.id)}
+											>✕</button
+										>
+									</div>
 								{:else}
 									<div class="decision-group">
+										<button type="button" class="ignore" onclick={() => onignore(f.id)}>Ignorar</button>
 										<button
 											type="button"
-											class="ignore"
-											class:on={f.decided && !f.fixSelected}
-											onclick={() => onignore(f.id)}>A ignorar</button
-										>
-										<button
-											type="button"
-											class="fix"
-											class:on={f.decided && f.fixSelected}
+											class={['fix', { on: f.decided && f.fixSelected }]}
 											onclick={() => onfix(f.id)}>A corregir</button
 										>
 										{#if f.decided}
@@ -342,6 +343,20 @@
 		color: var(--ok);
 	}
 
+	.decision-group.ignored {
+		border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
+		border-radius: var(--radius);
+		background: var(--danger-bg);
+		gap: 0;
+	}
+
+	.ignored-label {
+		padding: 7px 14px;
+		font-size: 12px;
+		font-weight: 600;
+		color: var(--danger);
+	}
+
 	.decision-group button {
 		padding: 7px 14px;
 		font-size: 12px;
@@ -363,8 +378,7 @@
 		color: var(--text-dim);
 	}
 
-	.decision-group button.ignore:hover,
-	.decision-group button.ignore.on {
+	.decision-group button.ignore:hover {
 		border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
 		background: var(--danger-bg);
 		color: var(--danger);
@@ -398,6 +412,11 @@
 	.decision-group.corrected .clear {
 		border: 0;
 		border-left: 1px solid color-mix(in srgb, var(--ok) 35%, var(--border));
+	}
+
+	.decision-group.ignored .clear {
+		border: 0;
+		border-left: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border));
 	}
 
 	.fix-detail {

@@ -9,9 +9,10 @@ import {
 	makeStampedOutputFilename,
 	isOutputFilename,
 	OUTPUT_FILENAME_LEGACY,
-	OUTPUT_SCHEMA_BLOCK
+	OUTPUT_SCHEMA_BLOCK,
+	FIX_RESOLUTION_RULES
 } from '$review/lib/prompt.mjs';
-import { chatRelPath } from '$review/lib/output-name.mjs';
+import { chatRelPath, outputRelPath } from '$review/lib/output-name.mjs';
 
 export { makeOutputFilename, makeStampedOutputFilename, isOutputFilename, OUTPUT_SCHEMA_BLOCK, chatRelPath };
 /** Legacy fijo; preferí `makeOutputFilename()` / `outputFilename` de sesión. */
@@ -149,7 +150,12 @@ export function buildFixPromptText(
 					.join('\n')}`
 			: '';
 
-	return `You are the same reviewer who produced these findings. Apply ONLY the findings listed below — do not touch any other findings, files, or code outside those fixes. Do NOT rewrite or edit the review JSON. If a fix needs more context, re-read the source file before editing.
+	const outputFilename = String(meta.outputFilename || meta.agentSession?.outputFilename || '').trim();
+	const jsonTarget = outputFilename
+		? `Existing review JSON (relative to the repo root): \`${outputRelPath(outputFilename)}\`. Read it first. Edit it in place with your file tools (Read, then Edit/Write). Do not create a second JSON. Do not delete the file.`
+		: `Edit the existing review JSON in place (Read, then Edit/Write). Do not create a second JSON. Do not delete the file.`;
+
+	return `You are the same reviewer who produced these findings. Apply ONLY the findings listed below — do not touch any other findings, files, or code outside those fixes. If a fix needs more context, re-read the source file before editing.
 
 Repo: ${meta.repo || '(none)'}
 Branch: ${meta.branch || '(none)'}
@@ -159,7 +165,11 @@ Findings to fix (${selectedFindings.length}):
 
 ${chunks.join('\n\n')}${correctedBlock}
 
-When done, reply with a short per-finding detail (Spanish) suitable for \`resolution.detail\`: one or two sentences each on what you changed, keyed by finding id (fN). Do not rewrite the review JSON.`;
+${jsonTarget}
+
+${FIX_RESOLUTION_RULES}
+
+When done, each finding you actually fixed must still be in the JSON with \`resolution.kind\` \`"corrected"\` and \`resolution.detail\` in Spanish. Reply briefly in Spanish with that same detail, keyed by finding id (fN).`;
 }
 
 export type PublishPlatform = 'github' | 'gitlab';

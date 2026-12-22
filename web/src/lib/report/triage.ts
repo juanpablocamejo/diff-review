@@ -76,30 +76,72 @@ export function triageNeedsDocumentWrite(doc: TriageState, merged: TriageState):
 	return false;
 }
 
-export function resolutionForFinding(id: string, triage: TriageState): FindingResolution | undefined {
+/**
+ * Ignorar ya es resolución, no un triage pendiente.
+ * `{ kind: "ignored" }` sin campos extra; si ya era ignored, se conserva `detail`.
+ */
+function ignoredResolution(existing?: FindingResolution): FindingResolution {
+	if (existing?.kind === 'ignored') {
+		const detail = String(existing.detail || '').trim();
+		return detail ? { kind: 'ignored', detail } : { kind: 'ignored' };
+	}
+	return { kind: 'ignored' };
+}
+
+export function resolutionForFinding(
+	id: string,
+	triage: TriageState,
+	existing?: FindingResolution
+): FindingResolution | undefined {
 	if (triage.corrected[id]) {
 		const detail = (triage.fixedDetail[id] || '').trim();
 		return detail ? { kind: 'corrected', detail } : { kind: 'corrected' };
 	}
 	if (!triage.decided[id]) return undefined;
-	return triage.fixSelected[id] ? { kind: 'fix' } : { kind: 'ignored' };
+	if (triage.fixSelected[id]) return { kind: 'fix' };
+	return ignoredResolution(existing);
 }
 
-/** Escribe (o quita) `resolution` en cada finding según el triage actual. */
+function boolRecordSame(a: Record<string, boolean>, b: Record<string, boolean>): boolean {
+	const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+	for (const key of keys) {
+		if (!!a[key] !== !!b[key]) return false;
+	}
+	return true;
+}
+
+export function sameTriage(a: TriageState, b: TriageState): boolean {
+	if (!boolRecordSame(a.decided, b.decided)) return false;
+	if (!boolRecordSame(a.fixSelected, b.fixSelected)) return false;
+	if (!boolRecordSame(a.corrected, b.corrected)) return false;
+	const keys = new Set([...Object.keys(a.fixedDetail), ...Object.keys(b.fixedDetail)]);
+	for (const key of keys) {
+		if ((a.fixedDetail[key] || '') !== (b.fixedDetail[key] || '')) return false;
+	}
+	return true;
+}
+
+/** Escribe (o quita) `resolution` en cada finding según el triage actual. Ignorar ya quedó `{ kind: "ignored" }`. */
 export function applyTriageToFindings(findings: ReviewFinding[], triage: TriageState): ReviewFinding[] {
 	return findings.map((f) => {
-		const resolution = resolutionForFinding(f.id, triage);
+		const resolution = resolutionForFinding(f.id, triage, f.resolution);
 		if (!resolution) {
 			if (!f.resolution) return f;
 			const { resolution: _drop, ...rest } = f;
 			return rest;
+		}
+		if (
+			f.resolution?.kind === resolution.kind &&
+			(f.resolution.detail || '') === (resolution.detail || '')
+		) {
+			return f;
 		}
 		return { ...f, resolution };
 	});
 }
 
 /**
- * Tras guardar un documento (p. ej. al purgar ignorados), alinea el triage con
+ * Tras guardar un documento, alinea el triage con
  * `findings[].resolution` y descarta ids que ya no existen.
  * El JSON gana donde hay resolution; LS completa el resto — evita que un LS
  * incompleto borre marcas "corregir" al podar solo desde localStorage.

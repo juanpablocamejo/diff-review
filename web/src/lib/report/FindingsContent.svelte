@@ -27,7 +27,6 @@
 		onresizesplit,
 		onrequestlines,
 		onmarkallfix,
-		onmarkallignore,
 		onmarkallclear
 	}: {
 		activeFinding: DecoratedFinding | null;
@@ -48,7 +47,6 @@
 		onresizesplit: (ratio: number) => void;
 		onrequestlines?: (path: string) => Promise<string[] | null>;
 		onmarkallfix?: () => void;
-		onmarkallignore?: () => void;
 		onmarkallclear?: () => void;
 	} = $props();
 
@@ -71,14 +69,11 @@
 </script>
 
 <div class={['detail-panel', { 'is-corrected': activeFinding?.corrected }]}>
-	{#if onmarkallfix || onmarkallignore || onmarkallclear}
+	{#if onmarkallfix || onmarkallclear}
 		<div class="bulk-bar">
 			<span class="bulk-label">Marcar todos</span>
 			{#if onmarkallfix}
 				<button type="button" class="bulk fix" onclick={onmarkallfix}>A corregir</button>
-			{/if}
-			{#if onmarkallignore}
-				<button type="button" class="bulk ignore" onclick={onmarkallignore}>A ignorar</button>
 			{/if}
 			{#if onmarkallclear}
 				<button type="button" class="bulk clear" onclick={onmarkallclear}>Limpiar</button>
@@ -103,13 +98,14 @@
 							<span class="corrected-label">Corregido</span>
 							<button type="button" class="clear" title="Limpiar decisión" onclick={onclear}>✕</button>
 						</div>
+					{:else if activeFinding.ignored}
+						<div class="decision-group ignored">
+							<span class="ignored-label">Ignorado</span>
+							<button type="button" class="clear" title="Limpiar decisión" onclick={onclear}>✕</button>
+						</div>
 					{:else}
 						<div class="decision-group">
-							<button
-								type="button"
-								class={['ignore', { on: activeFinding.decided && !activeFinding.fixSelected }]}
-								onclick={onignore}>A ignorar</button
-							>
+							<button type="button" class="ignore" onclick={onignore}>Ignorar</button>
 							<button
 								type="button"
 								class={['fix', { on: activeFinding.decided && activeFinding.fixSelected }]}
@@ -274,12 +270,6 @@
 		color: var(--fix-text, var(--ok));
 	}
 
-	.bulk.ignore:hover {
-		border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
-		background: var(--danger-bg);
-		color: var(--danger);
-	}
-
 	.bulk.clear:hover {
 		border-color: var(--accent);
 		color: var(--text);
@@ -334,6 +324,20 @@
 		color: var(--ok);
 	}
 
+	.decision-group.ignored {
+		border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
+		border-radius: var(--radius);
+		background: var(--danger-bg);
+		gap: 0;
+	}
+
+	.ignored-label {
+		padding: 6px 14px;
+		font-size: 12px;
+		font-weight: 600;
+		color: var(--danger);
+	}
+
 	.decision-group button {
 		padding: 6px 14px;
 		font-size: 12px;
@@ -356,8 +360,7 @@
 		color: var(--text-dim);
 	}
 
-	.decision-group button.ignore:hover,
-	.decision-group button.ignore.on {
+	.decision-group button.ignore:hover {
 		border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
 		background: var(--danger-bg);
 		color: var(--danger);
@@ -391,6 +394,11 @@
 	.decision-group.corrected .clear {
 		border: 0;
 		border-left: 1px solid color-mix(in srgb, var(--ok) 35%, var(--border));
+	}
+
+	.decision-group.ignored .clear {
+		border: 0;
+		border-left: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border));
 	}
 
 	.fix-detail {

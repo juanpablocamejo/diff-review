@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { loadBranchDiff } from '$review/lib/extract.mjs';
@@ -272,6 +273,24 @@ export function readReviewOutput(repo: string, filename: string): PendingImport 
 	try {
 		const text = readFileSync(filePath, 'utf8');
 		return { filename: name, payload: decodePayload(text) };
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * SHA-256 del JSON de esta review (`.diff-review/<file>.json`, o la raíz si es formato viejo).
+ * No lee el diff, la sesión ni otros archivos. Null si el JSON no está.
+ */
+export function readReviewOutputHash(repo: string, filename: string): string | null {
+	const name = basename(String(filename || '').trim());
+	if (!name || !isOutputFilename(name)) return null;
+	const root = resolveReviewRoot(repo);
+	if (!root) return null;
+	const filePath = locateReviewFile(root, name);
+	if (!filePath) return null;
+	try {
+		return createHash('sha256').update(readFileSync(filePath)).digest('hex');
 	} catch {
 		return null;
 	}

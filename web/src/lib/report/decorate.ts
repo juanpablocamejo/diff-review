@@ -4,14 +4,14 @@ export type DecoratedFinding = FindingCard & {
 	decided: boolean;
 	fixSelected: boolean;
 	corrected: boolean;
-	/** Marcado A ignorar. No es un corregido. */
+	/** `resolution.kind: "ignored"`. No es un corregido. */
 	ignored: boolean;
 	fixedDetail: string;
 	opacity: number;
 	strike: 'line-through' | 'none';
 	statusMark: '✓' | '';
 	statusColor: string;
-	decisionLabel: '' | 'A ignorar' | 'A corregir' | 'Corregido';
+	decisionLabel: '' | 'Ignorado' | 'A corregir' | 'Corregido';
 	decisionColor: string;
 	ignoreBg: string;
 	fixBg: string;
@@ -19,7 +19,7 @@ export type DecoratedFinding = FindingCard & {
 	fixColor: string;
 };
 
-/** Corregido o marcado A ignorar: no es trabajo abierto. "A corregir" sigue abierto. */
+/** Corregido o ignorado: no es trabajo abierto. "A corregir" sigue abierto. */
 export function isSettledFinding(f: { corrected: boolean; ignored: boolean }): boolean {
 	return f.corrected || f.ignored;
 }
@@ -69,7 +69,7 @@ export function decorateFinding(
 		strike: isDecided ? 'line-through' : 'none',
 		statusMark: isDecided ? '✓' : '',
 		statusColor: isDecided ? (isFix ? 'var(--ok)' : 'var(--danger)') : 'transparent',
-		decisionLabel: isDecided ? (isFix ? 'A corregir' : 'A ignorar') : '',
+		decisionLabel: isDecided ? (isFix ? 'A corregir' : 'Ignorado') : '',
 		decisionColor: isDecided ? (isFix ? 'var(--ok)' : 'var(--danger)') : 'var(--text-faint)',
 		ignoreBg: isDecided && !isFix ? 'var(--danger-bg)' : 'transparent',
 		fixBg: isDecided && isFix ? 'var(--fix-bg)' : 'transparent',

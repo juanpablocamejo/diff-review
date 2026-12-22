@@ -18,6 +18,7 @@ import {
 	findLocalReview,
 	listLocalReviewCatalog,
 	readReviewOutput,
+	readReviewOutputHash,
 	prepareLocalReview,
 	readBranchFreshness,
 	removeLocalReviewJson,
@@ -128,6 +129,19 @@ export const loadDetectedOutput = command(
 			return readReviewOutput(String(input?.repo || '').trim(), String(input?.filename || '').trim());
 		} catch (err) {
 			fail(err);
+		}
+	}
+);
+
+/** Huella del JSON abierto. Solo ese archivo. */
+export const reviewOutputHash = command(
+	'unchecked',
+	async (input: { repo: string; filename: string }): Promise<string | null> => {
+		try {
+			return readReviewOutputHash(String(input?.repo || '').trim(), String(input?.filename || '').trim());
+		} catch (err) {
+			console.error('[diff-review git] output hash', describeGitError(err), err);
+			return null;
 		}
 	}
 );

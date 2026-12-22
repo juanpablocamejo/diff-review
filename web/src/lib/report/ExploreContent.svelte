@@ -75,7 +75,7 @@
 		showExplanations: boolean;
 		expandedDiffs: Record<string, boolean>;
 		decided: Record<string, boolean>;
-		/** A corregir. Junto con `decided` distingue "A ignorar" de lo que sigue abierto. */
+		/** A corregir. Junto con `decided` distingue un hallazgo ya ignorado de lo que sigue abierto. */
 		fixSelected?: Record<string, boolean>;
 		/** Hallazgos ya corregidos: no cuentan como trabajo abierto. */
 		corrected?: Record<string, boolean>;

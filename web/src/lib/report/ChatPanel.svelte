@@ -20,8 +20,7 @@
 	} from './agent.remote';
 	import type { AcpAgentOption, AcpModels, AgentSessionInfo, ChatMode, SeqEvent } from './agent-events';
 	import { AgentStream } from './agent-stream.svelte';
-	import { parseReportMeta, reviewSeedDiff, reviewSeedPayload, viewerIdFromPayload } from './document';
-	import { ensureReviewViewerId, hydrateFromGit, loadDetectedOutput } from './git.remote';
+	import { reviewSeedDiff, reviewSeedPayload } from './document';
 	import { buildAcpModelSelectOptions, sortModelSelectOptions } from './model-label';
 	import ModelSelect from './ModelSelect.svelte';
 	import {
@@ -30,13 +29,12 @@
 		formatReadableChatMarkdown,
 		handoffChatRelPath
 	} from './prompts';
+	import { refreshReportFromDisk } from './refresh-report';
 	import ResizeHandle from './ResizeHandle.svelte';
 	import {
 		canLoadFromDisk,
 		clearChat,
 		loadChat,
-		replaceReportDocument,
-		reportOutputFilename,
 		saveChat,
 		updateReportMeta
 	} from './storage';
@@ -746,38 +744,9 @@
 	async function reloadReport(filename: string) {
 		updating = true;
 		try {
-			const loaded = await loadDetectedOutput({ repo: report.meta.repo, filename });
-			if (!loaded?.payload) throw new Error(`No pude leer ${filename}.`);
-			const openName = reportOutputFilename(report.meta);
-			const sameFile = !openName || openName === filename;
-			let viewerId = viewerIdFromPayload(loaded.payload);
-			if (!viewerId && sameFile) {
-				viewerId = report.meta.viewerId || report.id;
-				const stamped = await ensureReviewViewerId({
-					repo: report.meta.repo,
-					filename,
-					viewerId
-				});
-				if (stamped?.viewerId) viewerId = stamped.viewerId;
-			} else if (!viewerId) {
-				viewerId = report.meta.viewerId || report.id;
-			}
-			const meta = {
-				...parseReportMeta(loaded.payload, { ...report.meta, viewerId }),
-				viewerId,
-				...(sameFile ? { outputFilename: filename } : {}),
-				agentSession: report.meta.agentSession
-			};
-			const document = await hydrateFromGit({
-				repo: meta.repo,
-				branch: meta.branch,
-				base: meta.base,
-				source: meta.source,
-				payload: loaded.payload,
-				outputFilename: filename
-			});
-			const updated = replaceReportDocument(report.id, document, meta);
-			if (updated) onreportupdated(updated);
+			const updated = await refreshReportFromDisk(report, { filename });
+			if (!updated) throw new Error(`No pude leer ${filename}.`);
+			onreportupdated(updated);
 		} catch (err) {
 			error = `No se pudo actualizar el reporte: ${err instanceof Error ? err.message : String(err)}`;
 		} finally {

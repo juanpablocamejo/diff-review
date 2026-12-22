@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { plural } from './labels';
+	import { RESOLVE_ACTION_HINT, plural } from './labels';
 	import type { PublishPlatform } from './prompts';
 	import ResizeHandle from './ResizeHandle.svelte';
 
@@ -43,7 +43,7 @@
 
 	const title = $derived(
 		mode === 'fix'
-			? `Prompt de corrección · ${plural(findingCount, 'hallazgo', 'hallazgos')}`
+			? `Resolver · ${plural(findingCount, 'hallazgo', 'hallazgos')}`
 			: `Publicar · ${plural(findingCount, 'hallazgo', 'hallazgos')}`
 	);
 
@@ -76,8 +76,8 @@
 		<div class="body">
 			{#if mode === 'fix'}
 				<p class="hint">
-					Copiá el prompt de corrección o enviálo al chat con «Corregir con agente» (podés cambiar de agente
-					ahí antes de enviar). Cada hallazgo se ubica por archivo:línea.
+					{RESOLVE_ACTION_HINT} Copiá el prompt o enviálo al chat con «Resolver con agente» (podés cambiar
+					de agente ahí antes de enviar). Cada hallazgo se ubica por archivo:línea.
 				</p>
 			{:else}
 				<div class="mode-toggle">
@@ -107,7 +107,7 @@
 				{#if mode === 'fix'}
 					<button type="button" class="copy" onclick={() => oncopyfix?.()}>{copyLabel}</button>
 					{#if onfixwithagent}
-						<button type="button" class="outline" onclick={onfixwithagent}>Corregir con agente</button>
+						<button type="button" class="outline" onclick={onfixwithagent}>Resolver con agente</button>
 					{/if}
 				{:else}
 					<button type="button" class="copy" onclick={() => oncopypublish?.()}>{copyLabel}</button>

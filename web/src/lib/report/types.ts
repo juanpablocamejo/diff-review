@@ -67,7 +67,7 @@ export type ReviewFinding = {
 	block: string;
 	what: string;
 	fix: string;
-	/** Decisión de triage persistida; la UI la escribe al marcar A ignorar / A corregir / Corregido. */
+	/** Decisión persistida; la UI la escribe al ignorar, marcar A corregir o Corregido. */
 	resolution?: FindingResolution;
 };
 

@@ -64,6 +64,8 @@ declare module '$review/lib/prompt.mjs' {
 	export const OUTPUT_DIR: string;
 	export function outputRelPath(filename: string): string;
 	export function validateCliCommand(filename?: string): string;
+	/** Reglas de resolution del prompt Resolver. El prompt de Actualizar no las usa. */
+	export const FIX_RESOLUTION_RULES: string;
 	export function outputSchemaBlock(meta: {
 		source?: string;
 		repo?: string;

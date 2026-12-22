@@ -82,6 +82,42 @@ test('purge-style apply + triageForSavedDocument keeps corregir after dropping i
 	assert.equal(next.decided.a, undefined);
 });
 
+test('applyTriageToFindings writes ignored immediately without dropping findings or adding detail', () => {
+	const findings = [finding('a'), finding('b', 'fix'), finding('c', 'corrected'), finding('d')];
+	const triage: TriageState = {
+		decided: { a: true, b: true, c: true },
+		fixSelected: { a: false, b: true, c: false },
+		corrected: { c: true },
+		fixedDetail: { c: 'hecho' }
+	};
+	const next = applyTriageToFindings(findings, triage);
+	assert.deepEqual(
+		next.map((f) => f.id),
+		['a', 'b', 'c', 'd']
+	);
+	assert.deepEqual(next[0].resolution, { kind: 'ignored' });
+	assert.equal('detail' in (next[0].resolution || {}), false);
+	assert.equal(next[1], findings[1]);
+	assert.equal(next[1].resolution?.kind, 'fix');
+	assert.deepEqual(next[2].resolution, { kind: 'corrected', detail: 'hecho' });
+	assert.equal(next[3], findings[3]);
+	assert.equal(next[3].resolution, undefined);
+});
+
+test('applyTriageToFindings keeps an existing ignored detail', () => {
+	const existing = finding('a', 'ignored');
+	existing.resolution = { kind: 'ignored', detail: 'ruido' };
+	const triage: TriageState = {
+		decided: { a: true },
+		fixSelected: {},
+		corrected: {},
+		fixedDetail: {}
+	};
+	const next = applyTriageToFindings([existing], triage);
+	assert.equal(next[0], existing);
+	assert.deepEqual(next[0].resolution, { kind: 'ignored', detail: 'ruido' });
+});
+
 test('findingIsOpen excludes ignored and corrected', () => {
 	assert.equal(findingIsOpen(finding('a', 'ignored')), false);
 	assert.equal(findingIsOpen(finding('b', 'corrected')), false);

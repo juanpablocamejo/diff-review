@@ -2,7 +2,13 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { acpAgentModels, acpAgents, startReview, startUpdateReview } from '$lib/report/agent.remote';
-	import { deleteReviewOutput, prepareReview, type DetectedOutput } from '$lib/report/git.remote';
+	import {
+		deleteReviewOutput,
+		loadDetectedOutput,
+		prepareReview,
+		reviewOutputHash,
+		type DetectedOutput
+	} from '$lib/report/git.remote';
 	import { buildPrompt, buildUpdatePrompt, makeStampedOutputFilename } from '$lib/report/prompts';
 	import type { AcpAgentOption, AcpModels } from '$lib/report/agent-events';
 	import AgentIcon from '$lib/report/AgentIcon.svelte';
@@ -13,6 +19,14 @@
 	import ChatPanel from '$lib/report/ChatPanel.svelte';
 	import ExportDialog from '$lib/report/ExportDialog.svelte';
 	import ReportView from '$lib/report/ReportView.svelte';
+	import { coerceDocument } from '$lib/report/document';
+	import { refreshReportFromDisk } from '$lib/report/refresh-report';
+	import {
+		REPORT_JSON_DEBOUNCE_MS,
+		REPORT_JSON_POLL_MS,
+		shouldScheduleReportRefresh,
+		visibleReportSnapshot
+	} from '$lib/report/report-watch';
 	import { resolveSavedReport } from '$lib/report/resolve-report';
 	import { canLoadFromDisk, deleteReport, reportOutputFilename, updateReportMeta } from '$lib/report/storage';
 	import { isExplainOnly } from '$lib/report/document';
@@ -573,6 +587,94 @@
 		};
 	});
 
+	// Repo + archivo del JSON abierto. El documento no entra en la clave: un refresh no reinicia el poll.
+	const reportWatchKey = $derived.by(() => {
+		if (!report || !canLoadFromDisk(report.meta)) return '';
+		const filename = reportOutputFilename(report.meta);
+		return filename ? JSON.stringify([report.id, report.meta.repo, filename]) : '';
+	});
+
+	$effect(() => {
+		const key = reportWatchKey;
+		if (!key) return;
+		const [reportId, repo, filename] = JSON.parse(key) as [string, string, string];
+		let stopped = false;
+		let appliedHash = '';
+		let scheduledHash = '';
+		let failedHash = '';
+		let timer: ReturnType<typeof setTimeout> | undefined;
+
+		const schedule = (hash: string) => {
+			scheduledHash = hash;
+			if (timer) clearTimeout(timer);
+			timer = setTimeout(() => {
+				void flush(hash);
+			}, REPORT_JSON_DEBOUNCE_MS);
+		};
+
+		const tick = async () => {
+			if (stopped) return;
+			let hash: string | null = null;
+			try {
+				hash = await untrack(() => reviewOutputHash({ repo, filename }));
+			} catch {
+				return;
+			}
+			if (stopped || !hash || hash === failedHash) return;
+			if (!shouldScheduleReportRefresh(appliedHash, scheduledHash, hash)) return;
+			schedule(hash);
+		};
+
+		const flush = async (hash: string) => {
+			if (stopped) return;
+			let latest: string | null = null;
+			try {
+				latest = await untrack(() => reviewOutputHash({ repo, filename }));
+			} catch {
+				return;
+			}
+			if (stopped || !latest) return;
+			if (latest !== hash) {
+				schedule(latest);
+				return;
+			}
+			const open = untrack(() => report);
+			if (!open || open.id !== reportId) return;
+			try {
+				const loaded = await untrack(() => loadDetectedOutput({ repo, filename }));
+				if (stopped || !loaded?.payload) return;
+				if (visibleReportSnapshot(open.document) === visibleReportSnapshot(coerceDocument(loaded.payload))) {
+					appliedHash = latest;
+					scheduledHash = '';
+					failedHash = '';
+					return;
+				}
+				const updated = await untrack(() =>
+					refreshReportFromDisk(open, { filename, payload: loaded.payload })
+				);
+				if (stopped || !updated) return;
+				appliedHash = latest;
+				scheduledHash = '';
+				failedHash = '';
+				// Mismo componente: no remonta el chat, el scroll ni los paneles.
+				report = updated;
+			} catch {
+				failedHash = latest;
+				scheduledHash = '';
+			}
+		};
+
+		const interval = setInterval(() => {
+			void tick();
+		}, REPORT_JSON_POLL_MS);
+		void tick();
+		return () => {
+			stopped = true;
+			clearInterval(interval);
+			if (timer) clearTimeout(timer);
+		};
+	});
+
 	function closeMenus() {
 		downloadOpen = false;
 		kebabOpen = false;
@@ -633,8 +735,8 @@
 	}
 
 	/**
-	 * Abre el chat en Corregir código sin auto-enviar: el usuario puede cambiar de agente
-	 * en el panel y después enviar. Se llama desde el PromptDrawer («Corregir con agente»).
+	 * Abre el chat en modo fix sin auto-enviar: el usuario puede cambiar de agente
+	 * en el panel y después enviar. Se llama desde el PromptDrawer («Resolver con agente»).
 	 */
 	async function fixWithAgent(text: string, findingIds: string[] = []): Promise<boolean> {
 		if (!report || !text.trim()) return false;

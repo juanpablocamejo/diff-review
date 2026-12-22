@@ -168,6 +168,10 @@ export function askDraftBlock(b: { id: string; file: string; lines: string }): s
  * El chip ya muestra el kind: saca el prefijo tipo conventional-commit del título
  * (`feat(warehouses): foo` → `warehouses: foo`, `chore: bar` → `bar`).
  */
+/** Tooltip de Resolver: manda al agente los hallazgos marcados a corregir. */
+export const RESOLVE_ACTION_HINT =
+	'Corrige el código de los hallazgos a corregir y los marca como corregidos.';
+
 export function displayGroupTitle(title: string, kind: string): string {
 	const raw = String(title ?? '').replace(/\s+/g, ' ').trim();
 	const k = String(kind ?? '').trim().toLowerCase();

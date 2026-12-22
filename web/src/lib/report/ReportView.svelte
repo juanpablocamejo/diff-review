@@ -28,7 +28,7 @@
 	import {
 		applyTriageToFindings,
 		mergeTriage,
-		triageForSavedDocument,
+		sameTriage,
 		triageFromFindings,
 		triageNeedsDocumentWrite
 	} from './triage';
@@ -111,6 +111,8 @@
 	let activeExploreFile = $state<{ groupId: string; path: string } | null>(null);
 	/** Evita resetear Explorar/Hallazgos cuando `onreportupdated` reemplaza el mismo reporte. */
 	let hydratedReportId: string | null = null;
+	/** Firma de `resolution` ya reflejada en el triage. El primer hydrate no vuelve a mezclar. */
+	let resolutionBaseline = '';
 
 	$effect(() => {
 		let cancelled = false;
@@ -142,6 +144,7 @@
 		corrected = merged.corrected;
 		fixedDetail = merged.fixedDetail;
 		saveTriage(id, merged);
+		resolutionBaseline = resolutionSig(findings);
 		reportMode = 'explore';
 		activeFindingId = null;
 		drawerFilePath = null;
@@ -158,6 +161,19 @@
 		}
 	});
 
+	// El JSON en disco (agente o Resolver) gana en resolution. No toca modo, scroll ni drawers.
+	$effect(() => {
+		const id = report.id;
+		const findings = report.document.findings;
+		const sig = resolutionSig(findings);
+		if (untrack(() => hydratedReportId) !== id) return;
+		if (sig === untrack(() => resolutionBaseline)) return;
+		untrack(() => {
+			adoptDocumentResolutions(id, findings);
+			resolutionBaseline = sig;
+		});
+	});
+
 	$effect(() => {
 		const payload = pendingFixApplied;
 		if (!payload?.findingIds?.length) return;
@@ -166,6 +182,12 @@
 			onpendingfixappliedconsumed?.();
 		});
 	});
+
+	function resolutionSig(findings: SavedReport['document']['findings']): string {
+		return findings
+			.map((f) => `${f.id}:${f.resolution?.kind || ''}:${f.resolution?.detail || ''}`)
+			.join('\n');
+	}
 
 	function currentTriage(): TriageState {
 		return { decided, fixSelected, corrected, fixedDetail };
@@ -178,25 +200,38 @@
 		};
 	}
 
+	function adoptDocumentResolutions(id: string, findings: SavedReport['document']['findings']) {
+		const merged = mergeTriage(triageFromFindings(findings), currentTriage());
+		if (sameTriage(merged, currentTriage())) return;
+		decided = merged.decided;
+		fixSelected = merged.fixSelected;
+		corrected = merged.corrected;
+		fixedDetail = merged.fixedDetail;
+		saveTriage(id, merged);
+	}
+
+	/** Documento en memoria + `.diff-review/*.json` si el reporte es file-backed. */
+	async function writeReportDocument(document: SavedReport['document']): Promise<SavedReport | null> {
+		const updated = replaceReportDocument(report.id, document, report.meta);
+		if (!updated) return null;
+		onreportupdated?.(updated);
+		if (!canLoadFromDisk(updated.meta)) return updated;
+		const filename = reportOutputFilename(updated.meta);
+		if (!filename) return updated;
+		await writeReviewOutput({
+			repo: updated.meta.repo,
+			filename,
+			payload: reviewSeedPayload(updated.document, updated.meta)
+		});
+		return updated;
+	}
+
 	/** localStorage + documento (+ `.diff-review/*.json` si el reporte es file-backed). */
 	async function persistTriageState(triage: TriageState = currentTriage()) {
 		saveTriage(report.id, triage);
-		const document = documentWithTriage(triage);
-		const updated = replaceReportDocument(report.id, document, report.meta);
-		if (!updated) {
-			console.error('No se pudo guardar el triage en el reporte');
-			return;
-		}
-		onreportupdated?.(updated);
-		if (!canLoadFromDisk(updated.meta)) return;
-		const filename = reportOutputFilename(updated.meta);
-		if (!filename) return;
 		try {
-			await writeReviewOutput({
-				repo: updated.meta.repo,
-				filename,
-				payload: reviewSeedPayload(updated.document, updated.meta)
-			});
+			const updated = await writeReportDocument(documentWithTriage(triage));
+			if (!updated) console.error('No se pudo guardar el triage en el reporte');
 		} catch (err) {
 			console.error('No se pudo escribir el JSON de review en disco:', err);
 		}
@@ -236,8 +271,7 @@
 		decoratedFindingsNav.filter((f) => fixSelected[f.id] && !corrected[f.id])
 	);
 	const fixSelectionCount = $derived(fixSelectionFindings.length);
-	const ignoredFindings = $derived(decoratedFindingsNav.filter((f) => f.ignored));
-	const ignoredCount = $derived(ignoredFindings.length);
+	const hasResolve = $derived(fixSelectionCount > 0);
 	const reviewedCount = $derived(openFindingsNav.filter((f) => f.decided).length);
 	const reviewedLabel = $derived(`${reviewedCount} de ${openFindingsNav.length} revisados`);
 
@@ -432,54 +466,9 @@
 		if (ok) showFixPrompt = false;
 	}
 
-	async function purgeIgnored() {
-		const ids = new Set(ignoredFindings.map((f) => f.id));
-		if (!ids.size) return;
-		const n = ids.size;
-		if (
-			!confirm(
-				`¿Eliminar ${n} hallazgo${n === 1 ? '' : 's'} ignorado${n === 1 ? '' : 's'} del reporte? No se puede deshacer.`
-			)
-		) {
-			return;
-		}
-		const triage = currentTriage();
-		saveTriage(report.id, triage);
-		const document = {
-			...report.document,
-			findings: applyTriageToFindings(
-				report.document.findings.filter((f) => !ids.has(f.id)),
-				triage
-			)
-		};
-		const updated = replaceReportDocument(report.id, document, report.meta);
-		if (!updated) {
-			console.error('Error al eliminar hallazgos ignorados: no se pudo guardar el documento');
-			alert('Error: No se pudo guardar los cambios. Intenta de nuevo.');
-			return;
-		}
-		const next = triageForSavedDocument(updated.document.findings, loadTriage(report.id));
-		decided = next.decided;
-		fixSelected = next.fixSelected;
-		corrected = next.corrected;
-		fixedDetail = next.fixedDetail;
-		saveTriage(report.id, next);
-		if (activeFindingId && ids.has(activeFindingId)) activeFindingId = null;
-		onreportupdated?.(updated);
-		if (canLoadFromDisk(updated.meta)) {
-			const filename = reportOutputFilename(updated.meta);
-			if (filename) {
-				try {
-					await writeReviewOutput({
-						repo: updated.meta.repo,
-						filename,
-						payload: reviewSeedPayload(updated.document, updated.meta)
-					});
-				} catch (err) {
-					console.error('No se pudo escribir el JSON tras purgar ignorados:', err);
-				}
-			}
-		}
+	/** Abre el prompt para que el agente corrija los hallazgos marcados a corregir. */
+	function resolveTriaged() {
+		if (fixSelectionCount > 0) openCopyFixPrompt();
 	}
 </script>
 
@@ -609,10 +598,9 @@
 			{reviewedLabel}
 			hasFixSelection={fixSelectionCount > 0}
 			{fixSelectionCount}
-			{ignoredCount}
-			onfixwithagent={openCopyFixPrompt}
+			{hasResolve}
+			onresolve={resolveTriaged}
 			onopenpublishprompt={openPublishPrompt}
-			onpurgeignored={purgeIgnored}
 		/>
 	{/if}
 </div>

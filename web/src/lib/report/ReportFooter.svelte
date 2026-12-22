@@ -1,39 +1,42 @@
 <script lang="ts">
+	import { RESOLVE_ACTION_HINT } from './labels';
+
 	let {
 		reviewedLabel,
 		hasFixSelection,
 		fixSelectionCount,
-		ignoredCount = 0,
-		onfixwithagent,
-		onopenpublishprompt,
-		onpurgeignored
+		hasResolve = false,
+		resolveBusy = false,
+		onresolve,
+		onopenpublishprompt
 	}: {
 		reviewedLabel: string;
 		hasFixSelection: boolean;
 		fixSelectionCount: number;
-		ignoredCount?: number;
-		onfixwithagent: () => void;
+		hasResolve?: boolean;
+		resolveBusy?: boolean;
+		onresolve?: () => void;
 		onopenpublishprompt: () => void;
-		onpurgeignored?: () => void;
 	} = $props();
-
-	const fixLabel = $derived(`Corregir (${fixSelectionCount})`);
 </script>
 
 <footer class="footer">
 	<span class="reviewed">{reviewedLabel}</span>
 	<div class="right">
-		{#if ignoredCount > 0 && onpurgeignored}
-			<button type="button" class="purge" onclick={onpurgeignored}
-				>Eliminar ignorados ({ignoredCount})</button
-			>
-		{/if}
 		{#if hasFixSelection}
 			<button type="button" class="publish" onclick={onopenpublishprompt}
 				>Publicar Revisión ({fixSelectionCount})</button
 			>
-			<button type="button" class="fix" onclick={onfixwithagent} aria-label={fixLabel}
-				>{fixLabel}</button
+		{/if}
+		{#if hasResolve && onresolve}
+			<button
+				type="button"
+				class="fix"
+				title={RESOLVE_ACTION_HINT}
+				aria-label={`Resolver. ${RESOLVE_ACTION_HINT}`}
+				aria-busy={resolveBusy}
+				disabled={resolveBusy}
+				onclick={onresolve}>Resolver</button
 			>
 		{/if}
 	</div>
@@ -67,8 +70,7 @@
 	}
 
 	.fix,
-	.publish,
-	.purge {
+	.publish {
 		padding: 6px 12px;
 		font-weight: 600;
 		font-size: 11.5px;
@@ -83,20 +85,14 @@
 		color: var(--ok);
 	}
 
+	.fix:disabled {
+		opacity: 0.65;
+		cursor: progress;
+	}
+
 	.publish {
 		background: var(--publish-bg);
 		border-color: var(--publish-border);
 		color: var(--publish-text);
-	}
-
-	.purge {
-		background: transparent;
-		border-color: var(--border);
-		color: var(--danger);
-		font-weight: 500;
-	}
-
-	.purge:hover {
-		border-color: var(--danger);
 	}
 </style>

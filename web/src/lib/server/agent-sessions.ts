@@ -41,7 +41,13 @@ import {
 import { checkReportFile, formatCheckReport } from '$review/lib/check-report.mjs';
 import { normalizeScope } from '$review/lib/review-scope.mjs';
 import { stampReviewProvenance } from '$review/lib/review-meta.mjs';
-import { buildPrompt, buildUpdatePrompt, outputRelPath, validateCliCommand } from '$review/lib/prompt.mjs';
+import {
+	FIX_RESOLUTION_RULES,
+	buildPrompt,
+	buildUpdatePrompt,
+	outputRelPath,
+	validateCliCommand
+} from '$review/lib/prompt.mjs';
 import { getRemoteUrl } from '$review/lib/git.mjs';
 import { prepareReviewPromptOpts } from '$review/lib/review-prep.mjs';
 import {
@@ -917,7 +923,8 @@ async function runTurn(entry: Entry, text: string, mode: PolicyMode, opts: { mod
 			setStatus(entry, 'idle', 'Cancelado.');
 			return;
 		}
-		// ask/fix no reescriben el JSON de review: no validar salida.
+		// ask no escribe el JSON. fix puede tocar solo `resolution` de lo que corrigió;
+		// el viewer marca Corregido al cerrar el turno, así que no revalidamos el reporte acá.
 		if (mode !== 'ask' && mode !== 'fix') await checkOutput(entry, since, OUTPUT_AUTO_RETRIES);
 		entry.busy = false;
 		if (entry.cancelled) setStatus(entry, 'idle', 'Cancelado.');
@@ -1205,7 +1212,7 @@ export function sendMessage(
 		mode === 'edit'
 			? `${agentText}\n\nApply this by editing ${entry.outputFilename} in place (keep everything else as is; preserve finding ids and any \`resolution\` fields). Reply briefly in Spanish with what you changed.\n\n${SERVER_VALIDATES}`
 			: mode === 'fix'
-				? `${agentText}\n\nApply ONLY the listed code fixes by editing files inside this repo. Do not rewrite the review JSON. Touch nothing else. Reply briefly in Spanish with a short per-finding detail suitable for resolution.detail.`
+				? `${agentText}\n\nApply ONLY the listed code fixes by editing source files inside this repo. Then edit \`${outputRelPath(entry.outputFilename)}\` in place and set \`resolution\` to \`{ "kind": "corrected", "detail": "<Spanish: what changed>" }\` on each finding you fixed. Findings already marked \`"ignored"\` stay \`"ignored"\`: do not reopen them, do not edit them, and do not fix their code. Touch nothing else in the report.\n\n${FIX_RESOLUTION_RULES}\n\nReply briefly in Spanish with the same per-finding detail you wrote in \`resolution.detail\`.`
 				: `${agentText}\n\nAnswer in Spanish. This is a question about the review: do not modify any file.`;
 	const model = String(opts?.model || '').trim() || undefined;
 	void runTurn(entry, prompt, mode, { shown: body, model });
